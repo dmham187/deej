@@ -102,6 +102,9 @@ type SerialIO struct {
 	raw           rawFeed
 	moveSuspended int32
 
+	// the controller's settings (ADR-0012), see serial_controller.go
+	controller controllerLink
+
 	currentSliderPercentValues []float32
 
 	sliderMoveConsumers []chan SliderMoveEvent
@@ -163,6 +166,8 @@ func (sio *SerialIO) Start() error {
 		sio.silenceTimeout = cfg.ConnectionTimeout
 	}
 
+	sio.controller.setWanted(cfg.ControllerPins)
+
 	go sio.supervise()
 
 	return nil
@@ -223,6 +228,9 @@ func (sio *SerialIO) setupOnConfigReload() {
 		for {
 			select {
 			case <-configReloadedChannel:
+
+				// the slider pins may have changed (ADR-0012)
+				sio.controllerConfigReloaded()
 
 				// make any config reload re-send all slider values to ensure process volumes are being re-set
 				// (the next read line will emit SliderMoveEvent instances for all sliders)
@@ -421,6 +429,13 @@ func (sio *SerialIO) session(conn io.ReadWriteCloser) error {
 
 	go sio.readLines(logger, conn, lines, readErrors, done)
 
+	// the settings conversation with the controller (ADR-0012). It only starts talking now, after the
+	// connection was verified. Status lines that discovery read on the way come first
+	controller := sio.startController(logger, conn)
+	defer controller.stop()
+
+	sio.replayProbeMessages(logger, conn)
+
 	// a nil channel never fires, which is what we want if the timeout is disabled
 	var silence <-chan time.Time
 	var silenceTimer *time.Timer
@@ -441,6 +456,9 @@ func (sio *SerialIO) session(conn io.ReadWriteCloser) error {
 
 		case err := <-readErrors:
 			return fmt.Errorf("read from serial: %w", err)
+
+		case err := <-controller.failed():
+			return fmt.Errorf("write to serial: %w", err)
 
 		case <-silence:
 			return fmt.Errorf("no data received for %s", sio.silenceTimeout)
@@ -600,6 +618,11 @@ func (sio *SerialIO) handleLine(logger *zap.SugaredLogger, line string) {
 	// but most lines will end with CRLF. it may also have garbage instead of
 	// deej-formatted values, so we must check for that! just ignore bad ones
 	if !expectedLinePattern.MatchString(line) {
+		return
+	}
+
+	// the controller is being reconfigured: these lines belong to the old pins (ADR-0012)
+	if sio.controllerGateClosed() {
 		return
 	}
 

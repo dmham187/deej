@@ -40,6 +40,10 @@ type CanonicalConfig struct {
 	// how long the controller may stay silent before the connection is considered dead (0 disables)
 	ConnectionTimeout time.Duration
 
+	// GPIO numbers of the sliders, slider 0 first (controller.pins, ADR-0012). nil means the section is absent
+	// (or invalid) and the firmware uses its built-in defaults
+	ControllerPins []int
+
 	logger            *zap.SugaredLogger
 	notifier           Notifier
 	stopWatcherChannel chan bool
@@ -70,6 +74,7 @@ const (
 	configKeyNoiseReductionLevel = "noise_reduction"
 	configKeyReconnectMaxSeconds = "reconnect_max_interval_seconds"
 	configKeyConnectionTimeout   = "connection_timeout_seconds"
+	configKeyControllerPins      = "controller.pins"
 
 	defaultCOMPort  = autoPortName
 	defaultBaudRate = 9600
@@ -168,7 +173,8 @@ func (cc *CanonicalConfig) Load() error {
 	cc.logger.Infow("Config values",
 		"sliderMapping", cc.SliderMapping,
 		"connectionInfo", cc.ConnectionInfo,
-		"invertSliders", cc.InvertSliders)
+		"invertSliders", cc.InvertSliders,
+		"controllerPins", cc.ControllerPins)
 
 	return nil
 }
@@ -398,6 +404,8 @@ func (cc *CanonicalConfig) populateFromVipers() error {
 
 	cc.ConnectionTimeout = time.Duration(connectionTimeoutSeconds) * time.Second
 
+	cc.ControllerPins = cc.controllerPinsFromConfig()
+
 	cc.logger.Debug("Populated config fields from vipers")
 
 	return nil
@@ -409,4 +417,22 @@ func (cc *CanonicalConfig) onConfigReloaded() {
 	for _, consumer := range cc.reloadConsumers {
 		consumer <- true
 	}
+}
+
+// controllerPinsFromConfig reads controller.pins. An invalid list is reported and treated like an absent one
+func (cc *CanonicalConfig) controllerPinsFromConfig() []int {
+	if !cc.userConfig.IsSet(configKeyControllerPins) {
+		return nil
+	}
+
+	pins, err := parseControllerPins(cc.userConfig.Get(configKeyControllerPins))
+	if err != nil {
+		cc.logger.Warnw("Invalid controller pins specified, using the firmware defaults",
+			"key", configKeyControllerPins,
+			"error", err)
+
+		return nil
+	}
+
+	return pins
 }

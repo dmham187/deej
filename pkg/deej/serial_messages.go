@@ -46,6 +46,11 @@ func (sio *SerialIO) handleFirmwareMessage(logger *zap.SugaredLogger, line strin
 		return false
 	}
 
+	// the answers of the settings conversation (ADR-0012) are no news for the log
+	if sio.controllerObserve(message) {
+		return true
+	}
+
 	switch message.kind {
 	case "info":
 		logger.Infow("Controller says", "code", message.code, "text", message.text)

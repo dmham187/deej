@@ -11,6 +11,7 @@ import (
 
 	"github.com/jacobsa/go-serial/serial"
 	"go.bug.st/serial/enumerator"
+	"go.uber.org/zap"
 )
 
 const (
@@ -196,6 +197,10 @@ func probe(conn io.ReadWriteCloser, validLines int, timeout time.Duration) (io.R
 	reader := bufio.NewReader(conn)
 	result := make(chan bool, 1)
 
+	// the status lines ("!info|hello|...") read on the way, for the session to replay. Only touched by the
+	// goroutine below until it reports its result
+	var statusLines []string
+
 	go func() {
 		valid := 0
 
@@ -212,6 +217,10 @@ func probe(conn io.ReadWriteCloser, validLines int, timeout time.Duration) (io.R
 				return
 			}
 
+			if strings.HasPrefix(line, "!") && len(statusLines) < probeReplayLines {
+				statusLines = append(statusLines, line)
+			}
+
 			if expectedLinePattern.MatchString(line) {
 				valid++
 				if valid >= validLines {
@@ -225,7 +234,7 @@ func probe(conn io.ReadWriteCloser, validLines int, timeout time.Duration) (io.R
 	select {
 	case ok := <-result:
 		if ok {
-			return &bufferedConn{ReadWriteCloser: conn, reader: reader}, true
+			return &bufferedConn{ReadWriteCloser: conn, reader: reader, statusLines: statusLines}, true
 		}
 
 	case <-time.After(timeout):
@@ -240,6 +249,29 @@ func probe(conn io.ReadWriteCloser, validLines int, timeout time.Duration) (io.R
 type bufferedConn struct {
 	io.ReadWriteCloser
 	reader *bufio.Reader
+
+	// the status lines that probing consumed (see replayProbeMessages)
+	statusLines []string
+}
+
+// probeReplayLines is how many status lines of a probe are kept. A controller says a few things at connect time
+const probeReplayLines = 16
+
+// replayProbeMessages hands the status lines that discovery read while verifying the port (the firmware's
+// "!info|hello" and "!info|boot", which carry its version and why it restarted) to the session, as if it
+// had read them itself. A connection that wasn't probed has none
+func (sio *SerialIO) replayProbeMessages(logger *zap.SugaredLogger, conn io.ReadWriteCloser) {
+	probed, ok := conn.(*bufferedConn)
+	if !ok {
+		return
+	}
+
+	lines := probed.statusLines
+	probed.statusLines = nil
+
+	for _, line := range lines {
+		sio.handleFirmwareMessage(logger, line)
+	}
 }
 
 func (b *bufferedConn) Read(p []byte) (int, error) {
