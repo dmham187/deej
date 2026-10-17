@@ -1,8 +1,13 @@
 package deej
 
 import (
+	"crypto/sha256"
 	"fmt"
+	"io/ioutil"
+	"path/filepath"
+	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/fsnotify/fsnotify"
@@ -40,6 +45,11 @@ type CanonicalConfig struct {
 	stopWatcherChannel chan bool
 
 	reloadConsumers []chan bool
+
+	// the settings page announces what it is about to write, so the reload it causes stays quiet (ADR-0009)
+	selfWriteLock  sync.Mutex
+	selfWriteSum   [sha256.Size]byte
+	selfWriteUntil time.Time
 
 	userConfig     *viper.Viper
 	internalConfig *viper.Viper
@@ -171,55 +181,167 @@ func (cc *CanonicalConfig) SubscribeToChanges() chan bool {
 	return c
 }
 
+// configFileDebounce is how long the watcher waits after the last event before reloading. Editors and atomic
+// replacements emit several events for a single save
+const configFileDebounce = 100 * time.Millisecond
+
 // WatchConfigFileChanges starts watching for configuration file changes
-// and attempts reloading the config when they happen
+// and attempts reloading the config when they happen.
+//
+// This is our own fsnotify watcher instead of viper's WatchConfig: viper's gives up for good as soon as it sees
+// the file being removed, which is exactly what replacing the file atomically (the settings page, many editors)
+// looks like on Windows. Besides writes, file creation counts as a change for the same reason
 func (cc *CanonicalConfig) WatchConfigFileChanges() {
 	cc.logger.Debugw("Starting to watch user config file for changes", "path", userConfigFilepath)
 
-	const (
-		minTimeBetweenReloadAttempts = time.Millisecond * 500
-		delayBetweenEventAndReload   = time.Millisecond * 50
-	)
+	configPath := filepath.Clean(userConfigFilepath)
 
-	lastAttemptedReload := time.Now()
+	watcher, err := fsnotify.NewWatcher()
+	if err == nil {
+		defer watcher.Close()
 
-	// establish watch using viper as opposed to doing it ourselves, though our internal cooldown is still required
-	cc.userConfig.WatchConfig()
-	cc.userConfig.OnConfigChange(func(event fsnotify.Event) {
+		// the whole directory: the file itself disappears and reappears when it is replaced
+		err = watcher.Add(filepath.Dir(configPath))
+	}
 
-		// when we get a write event...
-		if event.Op&fsnotify.Write == fsnotify.Write {
+	if err != nil {
+		cc.logger.Warnw("Can't watch the config file for changes, edits need a restart", "error", err)
+		<-cc.stopWatcherChannel
 
-			now := time.Now()
+		return
+	}
 
-			// ... check if it's not a duplicate (many editors will write to a file twice)
-			if lastAttemptedReload.Add(minTimeBetweenReloadAttempts).Before(now) {
+	events := watcher.Events
+	lastSum, _ := fileSum(configPath)
 
-				// and attempt reload if appropriate
-				cc.logger.Debugw("Config file modified, attempting reload", "event", event)
+	var timer *time.Timer
+	var timerChannel <-chan time.Time
 
-				// wait a bit to let the editor actually flush the new file contents to disk
-				<-time.After(delayBetweenEventAndReload)
+	for {
+		select {
+		case <-cc.stopWatcherChannel:
+			cc.logger.Debug("Stopping user config file watcher")
 
-				if err := cc.Load(); err != nil {
-					cc.logger.Warnw("Failed to reload config file", "error", err)
-				} else {
-					cc.logger.Info("Reloaded config successfully")
-					cc.notifier.Notify("Configuration reloaded!", "Your changes have been applied.")
+			if timer != nil {
+				timer.Stop()
+			}
 
-					cc.onConfigReloaded()
+			return
+
+		case event, ok := <-events:
+			if !ok {
+				events = nil
+				continue
+			}
+
+			// Write: edited in place. Create: replaced by renaming another file over it. Remove and Rename are
+			// the file being briefly gone, nothing to load yet
+			if event.Op&(fsnotify.Write|fsnotify.Create) == 0 || !sameConfigFile(event.Name, configPath) {
+				continue
+			}
+
+			if timer == nil {
+				timer = time.NewTimer(configFileDebounce)
+			} else {
+				if !timer.Stop() {
+					select {
+					case <-timer.C:
+					default:
+					}
 				}
 
-				// don't forget to update the time
-				lastAttemptedReload = now
+				timer.Reset(configFileDebounce)
 			}
-		}
-	})
 
-	// wait till they stop us
-	<-cc.stopWatcherChannel
-	cc.logger.Debug("Stopping user config file watcher")
-	cc.userConfig.OnConfigChange(nil)
+			timerChannel = timer.C
+
+		case watchErr, ok := <-watcher.Errors:
+			if ok {
+				cc.logger.Warnw("Config file watcher error", "error", watchErr)
+			}
+
+		case <-timerChannel:
+			timerChannel = nil
+
+			// many events, same content: nothing to do
+			sum, readErr := fileSum(configPath)
+			if readErr != nil || sum == lastSum {
+				continue
+			}
+
+			lastSum = sum
+
+			cc.logger.Debug("Config file modified, attempting reload")
+
+			if err := cc.Load(); err != nil {
+				cc.logger.Warnw("Failed to reload config file", "error", err)
+				continue
+			}
+
+			cc.logger.Info("Reloaded config successfully")
+
+			// changes made through the settings page are visible there, no need for a toast
+			if cc.isSelfWrite() {
+				cc.logger.Debug("Config was written by the settings page, skipping the notification")
+			} else {
+				cc.notifier.Notify("Configuration reloaded!", "Your changes have been applied.")
+			}
+
+			cc.onConfigReloaded()
+		}
+	}
+}
+
+func fileSum(path string) ([sha256.Size]byte, error) {
+	data, err := ioutil.ReadFile(path)
+	if err != nil {
+		return [sha256.Size]byte{}, err
+	}
+
+	return sha256.Sum256(data), nil
+}
+
+// sameConfigFile compares the path of an event with the config path. Windows paths ignore case
+func sameConfigFile(eventPath string, configPath string) bool {
+	eventPath = filepath.Clean(eventPath)
+
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(eventPath, configPath)
+	}
+
+	return eventPath == configPath
+}
+
+// selfWriteWindow is how long an announced write is recognised
+const selfWriteWindow = 10 * time.Second
+
+// NoteSelfWrite announces that the settings page is about to replace config.yaml with content whose SHA-256 is
+// sum. The reload that follows is applied as usual but doesn't show the "Configuration reloaded" notification.
+// Matching by content means a manual edit made at the same moment still notifies
+func (cc *CanonicalConfig) NoteSelfWrite(sum [sha256.Size]byte) {
+	cc.selfWriteLock.Lock()
+	defer cc.selfWriteLock.Unlock()
+
+	cc.selfWriteSum = sum
+	cc.selfWriteUntil = time.Now().Add(selfWriteWindow)
+}
+
+// isSelfWrite tells whether the config file currently holds what the settings page announced
+func (cc *CanonicalConfig) isSelfWrite() bool {
+	cc.selfWriteLock.Lock()
+	sum, until := cc.selfWriteSum, cc.selfWriteUntil
+	cc.selfWriteLock.Unlock()
+
+	if time.Now().After(until) {
+		return false
+	}
+
+	data, err := ioutil.ReadFile(userConfigFilepath)
+	if err != nil {
+		return false
+	}
+
+	return sha256.Sum256(data) == sum
 }
 
 // StopWatchingConfigFile signals our filesystem watcher to stop

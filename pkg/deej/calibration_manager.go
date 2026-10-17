@@ -46,6 +46,10 @@ type calibrationManager struct {
 	wizardCancel   context.CancelFunc
 	wizardDone     chan struct{}
 	statusConsumer []func(running bool, status string)
+	resultConsumer []func(code string, detail string)
+
+	changeLock      sync.Mutex
+	changeConsumers []func()
 }
 
 func newCalibrationManager(logger *zap.SugaredLogger, notifier Notifier, path string,
@@ -145,6 +149,32 @@ func (m *calibrationManager) apply(cal *Calibration) {
 	if m.host != nil {
 		m.host.RequestResync()
 	}
+
+	m.changeLock.Lock()
+	consumers := append([]func(){}, m.changeConsumers...)
+	m.changeLock.Unlock()
+
+	for _, consumer := range consumers {
+		consumer()
+	}
+}
+
+// OnChange registers a callback that is invoked whenever the active calibration changes (saved by the
+// wizard, reset, or the file was edited). Callbacks must not block
+func (m *calibrationManager) OnChange(callback func()) {
+	m.changeLock.Lock()
+	m.changeConsumers = append(m.changeConsumers, callback)
+	m.changeLock.Unlock()
+}
+
+// calibratedSliders returns the indexes of the calibrated sliders in ascending order
+func (m *calibrationManager) calibratedSliders() []int {
+	cal := m.current()
+	if cal == nil {
+		return []int{}
+	}
+
+	return cal.sortedIndices()
 }
 
 // Reset removes the calibration: the file is kept as calibration.yaml.bak and all sliders use the default
@@ -182,6 +212,32 @@ func (m *calibrationManager) reportStatus(running bool, status string) {
 
 	for _, consumer := range consumers {
 		consumer(running, status)
+	}
+}
+
+// the outcomes of a wizard run, as passed to OnWizardResult callbacks
+const (
+	wizardResultSaved     = "saved"
+	wizardResultCancelled = "cancelled"
+	wizardResultFailed    = "failed"
+)
+
+// OnWizardResult registers a callback that is invoked when a wizard run ends: with "saved" (detail: the
+// number of calibrated sliders), "cancelled" or "failed" (detail: the reason). It is called before the
+// final OnWizardStatus(false, ""). Callbacks must not block
+func (m *calibrationManager) OnWizardResult(callback func(code string, detail string)) {
+	m.wizardLock.Lock()
+	m.resultConsumer = append(m.resultConsumer, callback)
+	m.wizardLock.Unlock()
+}
+
+func (m *calibrationManager) reportResult(code string, detail string) {
+	m.wizardLock.Lock()
+	consumers := append([]func(string, string){}, m.resultConsumer...)
+	m.wizardLock.Unlock()
+
+	for _, consumer := range consumers {
+		consumer(code, detail)
 	}
 }
 
@@ -270,15 +326,18 @@ func (m *calibrationManager) runWizard(ctx context.Context) {
 	case errors.Is(err, errCalibrationCancelled):
 		m.logger.Info("Slider calibration cancelled")
 		m.notifier.Notify("Calibration cancelled", "No changes were made.")
+		m.reportResult(wizardResultCancelled, "")
 
 	case err != nil:
 		m.logger.Warnw("Slider calibration failed", "error", err)
 		m.notifier.Notify("Calibration failed", fmt.Sprintf("%v. No changes were made.", err))
+		m.reportResult(wizardResultFailed, fmt.Sprintf("%v", err))
 
 	default:
 		if err := saveCalibrationFile(m.path, cal); err != nil {
 			m.logger.Warnw("Failed to save the slider calibration", "error", err)
 			m.notifier.Notify("Calibration failed", "The result couldn't be saved, see deej's logs.")
+			m.reportResult(wizardResultFailed, "The result couldn't be saved.")
 
 			return
 		}
@@ -286,6 +345,7 @@ func (m *calibrationManager) runWizard(ctx context.Context) {
 		m.apply(cal)
 		m.logger.Infow("Slider calibration saved", "calibration", cal.Sliders)
 		m.notifier.Notify("Calibration saved", fmt.Sprintf("%d sliders calibrated.", cal.Len()))
+		m.reportResult(wizardResultSaved, fmt.Sprintf("%d", cal.Len()))
 	}
 }
 

@@ -8,6 +8,7 @@ import (
 
 	"go.uber.org/zap"
 
+	"github.com/omriharel/deej/pkg/deej/gui"
 	"github.com/omriharel/deej/pkg/deej/util"
 )
 
@@ -27,6 +28,9 @@ type Deej struct {
 
 	// slider calibration (ADR-0007)
 	calibration *calibrationManager
+
+	// the browser-based settings page, started on demand (ADR-0004, ADR-0009)
+	settings *gui.Manager
 
 	stopChannel chan bool
 	version     string
@@ -80,6 +84,13 @@ func NewDeej(logger *zap.SugaredLogger, verbose bool) (*Deej, error) {
 	}
 
 	d.sessions = sessions
+
+	// nothing listens until the user opens the settings page from the tray
+	d.settings = gui.NewManager(newGUIBackend(d), gui.Options{
+		Logger:      logger,
+		WriteFile:   util.WriteFileAtomic,
+		OpenBrowser: func(url string) error { return util.OpenURL(logger, url) },
+	})
 
 	logger.Debug("Created deej instance")
 
@@ -178,6 +189,7 @@ func (d *Deej) signalStop() {
 func (d *Deej) stop() error {
 	d.logger.Info("Stopping")
 
+	d.settings.Close()
 	d.config.StopWatchingConfigFile()
 	d.calibration.stop()
 	d.serial.Stop()

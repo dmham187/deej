@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="referrer" content="no-referrer">
+<title>deej</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<a class="skip" href="#main" data-i18n="a11y.skip"></a>
+
+<header class="top">
+  <div class="top-inner">
+    <div class="top-row">
+      <h1 data-i18n="app.title"></h1>
+      <span class="pill" id="top-pill" role="status"><span class="dot" id="top-dot"></span><span id="top-pill-text"></span></span>
+    </div>
+    <nav data-i18n-aria-label="nav.label">
+      <ul>
+        <li><a href="#status" data-i18n="nav.status"></a></li>
+        <li><a href="#sliders" data-i18n="nav.sliders"></a></li>
+        <li><a href="#connection" data-i18n="nav.connection"></a></li>
+        <li><a href="#behaviour" data-i18n="nav.behaviour"></a></li>
+        <li><a href="#calibration" data-i18n="nav.calibration"></a></li>
+      </ul>
+    </nav>
+    <div id="banners" aria-live="polite"></div>
+  </div>
+</header>
+
+<main id="main" tabindex="-1">
+
+  <section class="card" id="status" aria-labelledby="h-status">
+    <h2 id="h-status" data-i18n="status.title"></h2>
+    <div class="status-line"><span class="dot" id="status-dot"></span><span id="status-text"></span></div>
+    <p class="muted" id="status-detail"></p>
+    <div class="bars" id="live" role="group" data-i18n-aria-label="status.live_label"></div>
+    <p class="muted small" id="live-empty" data-i18n="status.no_sliders"></p>
+  </section>
+
+  <section class="card" id="sliders" aria-labelledby="h-sliders">
+    <h2 id="h-sliders" data-i18n="sliders.title"></h2>
+    <p class="lead" data-i18n="sliders.lead"></p>
+    <div id="slider-list"></div>
+    <div class="row">
+      <button type="button" class="btn" id="add-slider" data-i18n="sliders.add_slider"></button>
+      <button type="button" class="btn" id="refresh-targets" data-i18n="sliders.refresh"></button>
+    </div>
+  </section>
+
+  <section class="card" id="connection" aria-labelledby="h-connection">
+    <h2 id="h-connection" data-i18n="conn.title"></h2>
+    <p class="lead" data-i18n="conn.lead"></p>
+
+    <fieldset>
+      <legend data-i18n="conn.port_legend"></legend>
+      <label class="choice">
+        <input type="radio" name="portmode" id="portmode-auto" value="auto">
+        <span><span data-i18n="conn.auto"></span><span class="hint" data-i18n="conn.auto_hint"></span></span>
+      </label>
+      <label class="choice">
+        <input type="radio" name="portmode" id="portmode-fixed" value="fixed">
+        <span><span data-i18n="conn.fixed"></span><span class="hint" data-i18n="conn.fixed_hint"></span></span>
+      </label>
+      <div class="indent" id="port-fixed">
+        <div class="row">
+          <label class="sr-only" for="port-select" data-i18n="conn.port_select_label"></label>
+          <select id="port-select"></select>
+          <button type="button" class="btn small" id="ports-refresh" data-i18n="conn.refresh_ports"></button>
+        </div>
+        <div class="row" id="port-manual-row">
+          <label class="sr-only" for="port-manual" data-i18n="conn.port_manual_label"></label>
+          <input type="text" id="port-manual" autocomplete="off" spellcheck="false" data-i18n-placeholder="conn.port_manual_placeholder">
+        </div>
+        <p class="muted small" id="ports-note"></p>
+      </div>
+      <p class="field-error" id="err-com_port" role="alert"></p>
+    </fieldset>
+
+    <label class="field">
+      <span class="name" data-i18n="conn.baud"></span>
+      <input type="number" id="baud" min="1" step="1" inputmode="numeric" class="narrow">
+      <span class="muted small" data-i18n="conn.baud_hint"></span>
+      <span class="field-error" id="err-baud_rate" role="alert"></span>
+    </label>
+
+    <details id="advanced">
+      <summary data-i18n="conn.advanced"></summary>
+      <label class="field">
+        <span class="name" data-i18n="conn.usb_ids"></span>
+        <textarea id="usb-ids" rows="3" spellcheck="false" autocomplete="off" data-i18n-placeholder="conn.usb_ids_placeholder"></textarea>
+        <span class="muted small" id="usb-ids-hint"></span>
+        <span class="field-error" id="err-usb_ids" role="alert"></span>
+      </label>
+      <label class="field">
+        <span class="name" data-i18n="conn.reconnect"></span>
+        <input type="number" id="reconnect" min="1" step="1" inputmode="numeric" class="narrow">
+        <span class="muted small" data-i18n="conn.reconnect_hint"></span>
+        <span class="field-error" id="err-reconnect_max_interval_seconds" role="alert"></span>
+      </label>
+      <label class="field">
+        <span class="name" data-i18n="conn.timeout"></span>
+        <input type="number" id="timeout" min="0" step="1" inputmode="numeric" class="narrow">
+        <span class="muted small" data-i18n="conn.timeout_hint"></span>
+        <span class="field-error" id="err-connection_timeout_seconds" role="alert"></span>
+      </label>
+    </details>
+  </section>
+
+  <section class="card" id="behaviour" aria-labelledby="h-behaviour">
+    <h2 id="h-behaviour" data-i18n="behaviour.title"></h2>
+
+    <label class="switch">
+      <input type="checkbox" id="invert">
+      <span><span data-i18n="behaviour.invert"></span><span class="hint" data-i18n="behaviour.invert_hint"></span></span>
+    </label>
+
+    <label class="field mt8">
+      <span class="name" data-i18n="behaviour.noise"></span>
+      <select id="noise" class="narrow-wide">
+        <option value="low" data-i18n="behaviour.noise_low"></option>
+        <option value="default" data-i18n="behaviour.noise_default"></option>
+        <option value="high" data-i18n="behaviour.noise_high"></option>
+      </select>
+      <span class="muted small" data-i18n="behaviour.noise_hint"></span>
+      <span class="field-error" id="err-noise_reduction" role="alert"></span>
+    </label>
+
+    <label class="switch">
+      <input type="checkbox" id="autostart">
+      <span><span data-i18n="behaviour.autostart"></span><span class="hint" data-i18n="behaviour.autostart_hint"></span></span>
+    </label>
+    <p class="field-error" id="err-autostart" role="alert"></p>
+  </section>
+
+  <section class="card" id="calibration" aria-labelledby="h-calibration">
+    <h2 id="h-calibration" data-i18n="calibration.title"></h2>
+    <p class="lead" data-i18n="calibration.lead"></p>
+    <p id="cal-summary"></p>
+    <div class="row">
+      <button type="button" class="btn primary" id="cal-start" data-i18n="calibration.start"></button>
+      <button type="button" class="btn" id="cal-cancel" data-i18n="calibration.cancel"></button>
+      <button type="button" class="btn danger" id="cal-reset" data-i18n="calibration.reset"></button>
+    </div>
+    <p class="muted small" id="cal-hint"></p>
+    <div class="wizard" id="cal-wizard" role="status" hidden>
+      <div class="prompt" id="cal-prompt"></div>
+      <div class="muted" id="cal-step"></div>
+      <div class="progress" id="cal-progress" role="progressbar" aria-valuemin="0" aria-valuemax="3"><i></i></div>
+      <div class="bars" id="cal-live"></div>
+    </div>
+    <p class="result" id="cal-result" role="status"></p>
+    <p class="field-error" id="err-calibration" role="alert"></p>
+  </section>
+
+</main>
+
+<div id="savebar" hidden>
+  <div id="save-errors" role="alert" hidden></div>
+  <div class="savebar-inner">
+    <span id="save-state" role="status"></span>
+    <span class="actions">
+      <button type="button" class="btn" id="discard" data-i18n="save.discard"></button>
+      <button type="button" class="btn primary" id="save" data-i18n="save.save"></button>
+    </span>
+  </div>
+</div>
+
+<noscript><p>The deej settings page needs JavaScript.</p></noscript>
+
+<script src="i18n.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
