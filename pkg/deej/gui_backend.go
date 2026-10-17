@@ -45,6 +45,10 @@ func newGUIBackend(d *Deej) *guiBackend {
 		b.emit(gui.Event{Name: gui.EventConnection, Data: b.Connection()})
 	})
 
+	d.serial.OnControllerChange(func(ControllerInfo) {
+		b.emit(gui.Event{Name: gui.EventController, Data: b.Controller()})
+	})
+
 	d.calibration.OnWizardStatus(func(running bool, status string) {
 		b.lock.Lock()
 		b.wizardRunning = running
@@ -184,6 +188,22 @@ func (b *guiBackend) Connection() gui.ConnectionInfo {
 	}
 
 	return info
+}
+
+// Controller implements gui.ControllerSource
+func (b *guiBackend) Controller() gui.ControllerInfo {
+	info := b.d.serial.ControllerInfo()
+
+	return gui.ControllerInfo{
+		State:       info.State,
+		Supported:   info.Supported,
+		Firmware:    info.Firmware,
+		Protocol:    info.Protocol,
+		AllowedPins: info.AllowedPins,
+		MaxSliders:  info.Max,
+		AppliedPins: info.AppliedPins,
+		Error:       info.Error,
+	}
 }
 
 // SubscribeSliders implements gui.SliderSource. It taps the raw value feed that the calibration uses, which

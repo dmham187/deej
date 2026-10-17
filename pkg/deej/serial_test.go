@@ -85,7 +85,7 @@ func (p *portScript) open(serial.OpenOptions) (io.ReadWriteCloser, error) {
 		return nil, err
 	}
 
-	return next.(*fakeConn), nil
+	return next.(io.ReadWriteCloser), nil
 }
 
 func (p *portScript) openCount() int {

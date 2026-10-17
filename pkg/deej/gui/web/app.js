@@ -7,6 +7,10 @@
   var t = i18n.t;
 
   var MAX_SLIDERS = 32;
+  var MAX_CONTROLLER_SLIDERS = 8;
+
+  // the name of the field in validation errors (built, so that it isn't mistaken for a text key)
+  var PINS_FIELD = ['controller', 'pins'].join('.');
   var PING_INTERVAL_MS = 60 * 1000;
 
   // keys of the targets deej knows by name. Anything else is shown as typed
@@ -31,7 +35,24 @@
     move_0: 'calibration.prompt_0'
   };
 
+  // how the page shows the controller's settings state: the dot's class and the text
+  var CONTROLLER_STATES = {
+    ready: { dot: 'ready', text: 'controller.state_ready' },
+    applying: { dot: 'applying', text: 'controller.state_applying' },
+    error: { dot: 'error', text: 'controller.state_error' },
+    legacy: { dot: '', text: 'controller.state_legacy' }
+  };
+
+  var CONTROLLER_ERRORS = {
+    pins_invalid: 'controller.error_pins_invalid',
+    set_invalid: 'controller.error_set_invalid',
+    apply_timeout: 'controller.error_apply_timeout',
+    caps_malformed: 'controller.error_caps_malformed'
+  };
+
   var state = {
+    controller: { state: 'unknown', supported: false, allowed_pins: [], max_sliders: 0, applied_pins: [] },
+    calibrationHint: false,
     info: null,
     revision: null,        // revision of config.yaml that the baseline is from
     baseline: null,        // form model as loaded from the file
@@ -178,7 +199,8 @@
       noise: s.noise_reduction,
       usbIds: (s.usb_ids || []).join('\n'),
       reconnect: String(s.reconnect_max_interval_seconds),
-      timeout: String(s.connection_timeout_seconds)
+      timeout: String(s.connection_timeout_seconds),
+      pins: ((s.controller && s.controller.pins) || []).slice()
     };
   }
 
@@ -206,7 +228,8 @@
       noise_reduction: f.noise,
       usb_ids: f.usbIds.split(/[\n,;]+/).map(function (s) { return s.trim(); }).filter(Boolean),
       reconnect_max_interval_seconds: toInt(f.reconnect, 0),
-      connection_timeout_seconds: toInt(f.timeout, -1)
+      connection_timeout_seconds: toInt(f.timeout, -1),
+      controller: { pins: f.pins.slice() }
     };
   }
 
@@ -256,6 +279,16 @@
     if (field === 'reconnect_max_interval_seconds') { return { input: 'reconnect', text: 'err-reconnect_max_interval_seconds' }; }
     if (field === 'connection_timeout_seconds') { return { input: 'timeout', text: 'err-connection_timeout_seconds' }; }
     if (field.indexOf('usb_ids') === 0) { return { input: 'usb-ids', text: 'err-usb_ids' }; }
+
+    var pinField = /^controller\.pins(?:\.(\d+))?$/.exec(field);
+
+    if (pinField && pinField[1] === undefined) {
+      return { input: 'ctl-count', text: 'err-controller_pins' };
+    }
+
+    if (pinField) {
+      return { input: 'ctl-pin-' + pinField[1], text: 'err-ctl-pin-' + pinField[1] };
+    }
 
     if (field === 'com_port') {
       return { input: state.form && state.form.portMode === 'fixed' ? 'port-manual' : 'portmode-auto', text: 'err-com_port' };
@@ -360,8 +393,17 @@
     state.fieldErrors = [];
     updateSaveBar();
 
+    var pinsBefore = state.baseline.pins.slice();
+
     api('PUT', 'settings', { settings: formToSettings(state.form), base_revision: state.revision }).then(function (res) {
       applyLoaded(res);
+
+      // other pins or another number of sliders: the calibration was recorded for the old ones
+      if (!sameList(pinsBefore, state.baseline.pins)) {
+        state.calibrationHint = true;
+        renderController();
+      }
+
       removeBanner('external');
       banner('saved', 'info', t('banner.saved'), [], 4000);
     }, function (err) {
@@ -374,6 +416,7 @@
       }
     }).then(function () {
       state.saving = false;
+      renderController();
       updateSaveBar();
     });
   }
@@ -383,7 +426,12 @@
     state.fieldErrors = [];
     syncInputs();
     renderSliders();
+    renderController();
     updateSaveBar();
+  }
+
+  function sameList(a, b) {
+    return a.length === b.length && a.every(function (value, i) { return value === b[i]; });
   }
 
   // puts a settings response into the baseline and the form
@@ -398,6 +446,7 @@
     syncInputs();
     renderSliders();
     renderPorts();
+    renderController();
     updateSaveBar();
   }
 
@@ -538,6 +587,8 @@
       });
     });
 
+    bindController();
+
     $('#add-slider').addEventListener('click', function () {
       state.manualSliders = Math.min(sliderRows() + 1, MAX_SLIDERS);
       renderSliders();
@@ -563,10 +614,7 @@
     $('#save').addEventListener('click', save);
     $('#discard').addEventListener('click', discard);
 
-    $('#cal-start').addEventListener('click', function () {
-      setText('#err-calibration', '');
-      api('POST', 'calibration/start').then(function (res) { state.cal = res; renderCalibration(); }, calibrationFailed);
-    });
+    $('#cal-start').addEventListener('click', startCalibration);
 
     $('#cal-cancel').addEventListener('click', function () {
       api('POST', 'calibration/cancel').then(function (res) { state.cal = res; renderCalibration(); }, calibrationFailed);
@@ -591,6 +639,11 @@
 
   function calibrationFailed(err) {
     setText('#err-calibration', errorText(err));
+  }
+
+  function startCalibration() {
+    setText('#err-calibration', '');
+    return api('POST', 'calibration/start').then(function (res) { state.cal = res; renderCalibration(); }, calibrationFailed);
   }
 
   // ---------------------------------------------------------------- connection section
@@ -685,6 +738,7 @@
     setText('#status-detail', detail);
 
     renderCalibration();
+    renderController();
   }
 
   function percentText(p) {
@@ -971,6 +1025,255 @@
     updateLive();
   }
 
+  // ---------------------------------------------------------------- controller section
+
+  function controllerLimits() {
+    var c = state.controller;
+
+    return {
+      max: c.supported && c.max_sliders > 0 ? Math.min(c.max_sliders, MAX_CONTROLLER_SLIDERS) : MAX_CONTROLLER_SLIDERS,
+      allowed: c.supported && c.allowed_pins.length ? c.allowed_pins : null
+    };
+  }
+
+  // the first pins that no slider uses yet, to give new sliders a pin
+  function unusedPin(used) {
+    var limits = controllerLimits();
+    var pin = 0;
+
+    if (limits.allowed) {
+      var free = limits.allowed.filter(function (p) { return used.indexOf(p) < 0; });
+      return free.length ? free[0] : limits.allowed[0];
+    }
+
+    while (used.indexOf(pin) >= 0) {
+      pin++;
+    }
+
+    return pin;
+  }
+
+  function setPinCount(count) {
+    var limits = controllerLimits();
+    var pins = state.form.pins;
+
+    count = Math.max(1, Math.min(limits.max, count));
+
+    while (pins.length > count) {
+      pins.pop();
+    }
+
+    while (pins.length < count) {
+      pins.push(unusedPin(pins));
+    }
+  }
+
+  function pinSelect(index, pin, limits) {
+    var options = (limits.allowed || []).slice();
+
+    // a pin from config.yaml that the controller does not offer stays visible, so it can be seen and changed
+    if (options.indexOf(pin) < 0) {
+      options.push(pin);
+    }
+
+    if (!limits.allowed) {
+      for (var p = 0; p <= 10; p++) {
+        if (options.indexOf(p) < 0) {
+          options.push(p);
+        }
+      }
+    }
+
+    options.sort(function (a, b) { return a - b; });
+
+    var select = h('select', { id: 'ctl-pin-' + index }, options.map(function (option) {
+      var offered = !limits.allowed || limits.allowed.indexOf(option) >= 0;
+      var label = offered ? t('controller.pin_option', { pin: option }) : t('controller.pin_unavailable', { pin: option });
+
+      return h('option', { value: String(option) }, label);
+    }));
+
+    select.value = String(pin);
+
+    select.addEventListener('change', function () {
+      state.form.pins[index] = parseInt(this.value, 10);
+      onFormChanged(PINS_FIELD);
+      renderController();
+
+      var again = document.getElementById('ctl-pin-' + index);
+      if (again) {
+        again.focus({ preventScroll: true });
+      }
+    });
+
+    return select;
+  }
+
+  function renderPinRows() {
+    var limits = controllerLimits();
+    var pins = state.form.pins;
+    var grid = $('#ctl-pins');
+
+    // rebuilding closes an open drop-down: only do it when something shown has changed
+    var signature = JSON.stringify([pins, limits, state.fieldErrors.map(function (fe) { return fe.field; })]);
+
+    if (grid.firstChild && grid.getAttribute('data-sig') === signature) {
+      return;
+    }
+
+    grid.setAttribute('data-sig', signature);
+    clear(grid);
+
+    pins.forEach(function (pin, index) {
+      var duplicate = pins.some(function (other, j) { return j !== index && other === pin; });
+
+      // the server says the same once the page was saved, then its text is the one to show
+      var reported = state.fieldErrors.some(function (fe) { return fe.field === PINS_FIELD + '.' + index; });
+      var select = pinSelect(index, pin, limits);
+
+      if (duplicate) {
+        select.setAttribute('aria-invalid', 'true');
+        select.setAttribute('aria-describedby', 'dup-ctl-pin-' + index);
+      }
+
+      grid.appendChild(h('div', { class: 'pin-row' }, [
+        h('label', { for: 'ctl-pin-' + index }, t('controller.pin_label', { n: index })),
+        select,
+        h('span', { class: 'pin-dup', id: 'dup-ctl-pin-' + index }, duplicate && !reported ? t('errors.controller_pin_duplicate', { pin: pin, n: index }) : ''),
+        h('span', { class: 'field-error', id: 'err-ctl-pin-' + index, role: 'alert' })
+      ]));
+    });
+  }
+
+  function renderController() {
+    if (!state.form) {
+      return;
+    }
+
+    var c = state.controller;
+    var connected = state.conn.state === 'connected';
+    var limits = controllerLimits();
+    var pins = state.form.pins;
+    var custom = pins.length > 0;
+    var shown = CONTROLLER_STATES[c.state];
+
+    var text;
+    var dot = '';
+
+    if (!connected) {
+      text = c.supported && c.firmware ? t('controller.state_offline_known', { version: c.firmware }) : t('controller.state_offline');
+    } else if (shown) {
+      text = t(shown.text, { version: c.firmware || '' });
+      dot = shown.dot;
+    } else {
+      text = t('controller.state_waiting');
+    }
+
+    $('#ctl-dot').className = 'dot' + (dot && connected ? ' ' + dot : '');
+    setText('#ctl-state', text);
+
+    // explanations
+    var note = '';
+
+    if (connected && c.state === 'legacy') {
+      note = t('controller.note_legacy');
+    } else if (!connected && !c.supported) {
+      note = t('controller.note_offline');
+    }
+
+    if (connected && c.state === 'error' && CONTROLLER_ERRORS[c.error]) {
+      note = t(CONTROLLER_ERRORS[c.error]);
+    }
+
+    if (custom && !c.supported && connected && c.state === 'legacy') {
+      note += ' ' + t('controller.note_config_pins', { pins: pins.join(', ') });
+    }
+
+    setText('#ctl-note', note.trim());
+
+    // the editor needs to know what the controller offers
+    var editable = c.supported;
+
+    $('#ctl-defaults-box').hidden = !(editable && !custom);
+    $('#ctl-editor').hidden = !(editable && custom);
+    $('#ctl-reset-row').hidden = !custom;
+
+    if (editable && !custom) {
+      setText('#ctl-defaults-text', t('controller.defaults_active'));
+    }
+
+    if (editable && custom) {
+      $('#ctl-count').max = String(limits.max);
+
+      if (document.activeElement !== $('#ctl-count')) {
+        $('#ctl-count').value = String(pins.length);
+      }
+
+      setText('#ctl-count-hint', t('controller.count_hint', { max: limits.max }));
+      setText('#ctl-pins-hint', limits.allowed ? t('controller.pins_hint', { pins: limits.allowed.join(', ') }) : '');
+
+      renderPinRows();
+    }
+
+    var baselinePins = state.baseline ? state.baseline.pins : [];
+    $('#ctl-changed-hint').hidden = !(editable && !sameList(pins, baselinePins));
+
+    $('#ctl-cal-hint').hidden = !state.calibrationHint;
+    $('#ctl-cal-start').disabled = !connected || c.state === 'applying' || !!state.cal.running;
+
+    if (state.fieldErrors.length) {
+      applyFieldErrors();
+    }
+  }
+
+  function bindController() {
+    $('#ctl-customize').addEventListener('click', function () {
+      var limits = controllerLimits();
+      var count = state.detected > 0 ? state.detected : Math.min(5, limits.max);
+
+      state.form.pins = [];
+      setPinCount(count);
+
+      onFormChanged(PINS_FIELD);
+      renderController();
+
+      var first = document.getElementById('ctl-pin-0');
+      if (first) {
+        first.focus();
+      }
+    });
+
+    $('#ctl-reset').addEventListener('click', function () {
+      state.form.pins = [];
+      onFormChanged(PINS_FIELD);
+      renderController();
+    });
+
+    $('#ctl-count').addEventListener('input', function () {
+      var wanted = toInt(this.value, 0);
+
+      if (wanted >= 1 && wanted <= controllerLimits().max) {
+        setPinCount(wanted);
+        onFormChanged(PINS_FIELD);
+        renderController();
+      }
+    });
+
+    $('#ctl-count').addEventListener('change', function () {
+      this.value = String(state.form.pins.length);
+    });
+
+    $('#ctl-cal-start').addEventListener('click', function () {
+      document.getElementById('calibration').scrollIntoView();
+      startCalibration();
+    });
+
+    $('#ctl-cal-later').addEventListener('click', function () {
+      state.calibrationHint = false;
+      renderController();
+    });
+  }
+
   // ---------------------------------------------------------------- calibration section
 
   function renderCalibration() {
@@ -1013,6 +1316,11 @@
       var code = cal.last_result.code;
       var key = { saved: 'calibration.result_saved', cancelled: 'calibration.result_cancelled', failed: 'calibration.result_failed' }[code];
 
+      if (code === 'saved' && state.calibrationHint) {
+        state.calibrationHint = false;
+        renderController();
+      }
+
       if (key) {
         result.textContent = t(key, { detail: cal.last_result.detail || '' });
         result.className = 'result ' + (code === 'saved' ? 'ok' : (code === 'failed' ? 'bad' : ''));
@@ -1035,6 +1343,7 @@
 
     on('connection', function (data) { state.conn = data; renderConnection(); });
     on('calibration', function (data) { state.cal = data; renderCalibration(); });
+    on('controller', function (data) { state.controller = data; renderController(); });
     on('sliders', onSliders);
     on('config', function (data) {
       if (state.revision !== null && data.revision !== state.revision) {
@@ -1121,7 +1430,8 @@
       loadPorts(),
       api('GET', 'connection').then(function (conn) { state.conn = conn; }),
       api('GET', 'autostart').then(function (a) { state.autostart = a; }),
-      api('GET', 'calibration').then(function (cal) { state.cal = cal; })
+      api('GET', 'calibration').then(function (cal) { state.cal = cal; }),
+      api('GET', 'controller').then(function (controller) { state.controller = controller; })
     ].map(function (job) { return job.then(null, function () { /* a missing piece is not fatal */ }); });
 
     var settings = api('GET', 'settings').then(function (res) {
@@ -1175,7 +1485,7 @@
       // show what we have; the rest of the page stays usable for the connection and calibration
       state.form = state.form || settingsToForm({
         slider_mapping: {}, invert_sliders: false, com_port: 'auto', baud_rate: 9600, noise_reduction: 'default',
-        usb_ids: [], reconnect_max_interval_seconds: 10, connection_timeout_seconds: 5
+        usb_ids: [], reconnect_max_interval_seconds: 10, connection_timeout_seconds: 5, controller: { pins: [] }
       });
       state.baseline = state.baseline || clone(state.form);
 

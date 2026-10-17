@@ -42,3 +42,9 @@ connection_timeout_seconds: 5
 # (Espressif 303A, Silicon Labs CP210x, WCH CH340, FTDI, Arduino)
 # usb_ids:
 #   - "303A:1001"
+
+# the slider pins of the controller (needs firmware 0.3.0 or newer, older firmware ignores this)
+# GPIO numbers, slider 0 first. The number of sliders is the length of the list
+# leave this out to use the pins built into the firmware (5 sliders on GPIO 0 to 4)
+# controller:
+#   pins: [0, 1, 2, 3, 4]

@@ -5,6 +5,7 @@
 //
 // It copies config.yaml.example to a temporary folder and edits that copy only. Sliders move by themselves,
 // the "controller" connects after a moment, and changing the temporary config file by hand shows up in the page.
+// The fake controller supports the firmware settings (controller.pins) unless started with -legacy.
 package main
 
 import (
@@ -29,6 +30,7 @@ func main() {
 	sliders := flag.Int("sliders", 4, "number of simulated sliders")
 	offline := flag.Bool("offline", false, "start without a connected controller")
 	linux := flag.Bool("linux", false, "pretend to run on Linux (no system sounds, no devices)")
+	legacy := flag.Bool("legacy", false, "simulate a controller with an older firmware that has no settings support")
 	flag.Parse()
 
 	dir, err := ioutil.TempDir("", "deej-gui-demo")
@@ -86,6 +88,8 @@ func main() {
 			Error: "open serial connection: no deej controller found on any serial port"})
 	}
 
+	fake.SimulateController(*legacy, "0.3.0", []int{0, 1, 2, 3, 4}, 8)
+
 	stop := make(chan struct{})
 	defer close(stop)
 
@@ -130,7 +134,7 @@ func fail(err error) {
 }
 
 // simulateSliders moves the sliders through different patterns, like hands on a real mixer would
-func simulateSliders(fake *gui.FakeBackend, count int, stop <-chan struct{}) {
+func simulateSliders(fake *gui.FakeBackend, defaultCount int, stop <-chan struct{}) {
 	ticker := time.NewTicker(20 * time.Millisecond)
 	defer ticker.Stop()
 
@@ -145,6 +149,12 @@ func simulateSliders(fake *gui.FakeBackend, count int, stop <-chan struct{}) {
 
 		if fake.Connection().State != gui.StateConnected {
 			continue
+		}
+
+		// a controller with settings reports as many sliders as it was told to use
+		count := defaultCount
+		if n := fake.SimulatedSliderCount(); n > 0 {
+			count = n
 		}
 
 		t := time.Since(start).Seconds()

@@ -115,6 +115,7 @@ func newServer(opts serverOptions) (*server, error) {
 		path:          opts.Backend.Info().ConfigPath,
 		writeFile:     opts.WriteFile,
 		noteSelfWrite: opts.Backend.NoteSelfWrite,
+		controller:    opts.Backend.Controller,
 	}
 
 	s.hub = newHub(func(bool) { s.reconcilePump() })
@@ -408,6 +409,7 @@ func (s *server) apiRoutes() map[string]map[string]handler {
 		"/api/targets/refresh":    {http.MethodPost: s.handleRefreshTargets},
 		"/api/ports":              {http.MethodGet: s.handlePorts},
 		"/api/connection":         {http.MethodGet: s.handleConnection},
+		"/api/controller":         {http.MethodGet: s.handleController},
 		"/api/autostart":          {http.MethodGet: s.handleGetAutostart, http.MethodPut: s.handlePutAutostart},
 		"/api/calibration":        {http.MethodGet: s.handleCalibration},
 		"/api/calibration/start":  {http.MethodPost: s.handleCalibrationStart},
@@ -578,6 +580,24 @@ func (s *server) handleConnection(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.backend.Connection())
 }
 
+// controllerInfo is what the backend knows about the controller's settings, with lists that are never null
+func (s *server) controllerInfo() ControllerInfo {
+	info := s.backend.Controller()
+
+	if info.State == "" {
+		info.State = ControllerUnknown
+	}
+
+	info.AllowedPins = append([]int{}, info.AllowedPins...)
+	info.AppliedPins = append([]int{}, info.AppliedPins...)
+
+	return info
+}
+
+func (s *server) handleController(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.controllerInfo())
+}
+
 func (s *server) handleGetAutostart(w http.ResponseWriter, r *http.Request) {
 	enabled, err := s.backend.Autostart()
 
@@ -678,6 +698,11 @@ func (s *server) onBackendEvent(event Event) {
 		return
 	}
 
+	if event.Name == EventController {
+		s.hub.publish(EventController, s.controllerInfo())
+		return
+	}
+
 	s.hub.publish(event.Name, event.Data)
 }
 
@@ -709,6 +734,7 @@ func (s *server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	initial := []message{
 		encodeMessage(EventConnection, s.backend.Connection()),
 		encodeMessage(EventCalibration, s.calibrationInfo()),
+		encodeMessage(EventController, s.controllerInfo()),
 		encodeMessage(EventConfig, s.configEvent()),
 	}
 

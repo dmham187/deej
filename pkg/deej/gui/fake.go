@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"io/ioutil"
 	"sync"
 	"time"
 )
@@ -18,6 +19,7 @@ type FakeBackend struct {
 	autostart     bool
 	autostartErr  error
 	cal           CalibrationInfo
+	controller    ControllerInfo
 	sliderBuffer  int
 	handlers      map[int]func(Event)
 	sliderSubs    map[int]chan SliderSample
@@ -26,6 +28,20 @@ type FakeBackend struct {
 	refreshes     int
 	wizardCancel  chan struct{}
 	wizardStepGap time.Duration
+
+	// the simulated controller (see SimulateController), nil if the test sets ControllerInfo by hand
+	sim *controllerSim
+}
+
+// controllerSim makes the fake behave like a controller with settings support: whenever the connection comes
+// up or config.yaml is reloaded, it "applies" controller.pins after a short delay
+type controllerSim struct {
+	legacy       bool
+	firmware     string
+	allowed      []int
+	max          int
+	applyDelay   time.Duration
+	appliedCount int
 }
 
 // NewFakeBackend creates a fake that reports the given config file path
@@ -48,6 +64,7 @@ func NewFakeBackend(configPath string) *FakeBackend {
 			Available:  true,
 			Calibrated: []int{},
 		},
+		controller:    ControllerInfo{State: ControllerUnknown, AllowedPins: []int{}, AppliedPins: []int{}},
 		sliderBuffer:  256,
 		handlers:      map[int]func(Event){},
 		sliderSubs:    map[int]chan SliderSample{},
@@ -89,6 +106,7 @@ func (f *FakeBackend) SetConnection(c ConnectionInfo) {
 	f.lock.Unlock()
 
 	f.emit(Event{Name: EventConnection, Data: c})
+	f.simulateApply()
 }
 
 // SetAutostartError makes the autostart calls fail with err
@@ -108,6 +126,140 @@ func (f *FakeBackend) SetCalibration(c CalibrationInfo) {
 	f.emit(Event{Name: EventCalibration, Data: c})
 }
 
+// SetController changes what the fake reports about the controller's settings and notifies listeners
+func (f *FakeBackend) SetController(c ControllerInfo) {
+	f.lock.Lock()
+	f.controller = c
+	f.lock.Unlock()
+
+	f.emit(Event{Name: EventController, Data: c})
+}
+
+// SimulateController turns the fake into a controller with settings support (or, with legacy, one without).
+// The state follows the connection and the controller.pins of the config file, like the real thing
+func (f *FakeBackend) SimulateController(legacy bool, firmware string, allowed []int, max int) {
+	f.lock.Lock()
+	f.sim = &controllerSim{legacy: legacy, firmware: firmware, allowed: allowed, max: max, applyDelay: 600 * time.Millisecond}
+	f.lock.Unlock()
+
+	f.simulateApply()
+}
+
+// SimulatedSliderCount is the number of sliders the simulated controller reports (0: not simulated or unknown)
+func (f *FakeBackend) SimulatedSliderCount() int {
+	f.lock.Lock()
+	defer f.lock.Unlock()
+
+	if f.sim == nil {
+		return 0
+	}
+
+	return f.sim.appliedCount
+}
+
+// simulateApply runs the controller conversation of the simulation: the controller says what it can do, then
+// takes the pins from the config file
+func (f *FakeBackend) simulateApply() {
+	f.lock.Lock()
+	sim := f.sim
+	connected := f.conn.State == StateConnected
+	path := f.info.ConfigPath
+	f.lock.Unlock()
+
+	if sim == nil {
+		return
+	}
+
+	if !connected {
+		f.setController(ControllerInfo{State: ControllerUnknown, Supported: !sim.legacy, Firmware: sim.firmwareIf(), Protocol: sim.protocolIf(),
+			AllowedPins: sim.allowedIf(), MaxSliders: sim.maxIf(), AppliedPins: []int{}})
+		return
+	}
+
+	if sim.legacy {
+		f.setController(ControllerInfo{State: ControllerLegacy, AllowedPins: []int{}, AppliedPins: []int{}})
+		return
+	}
+
+	var pins []int
+
+	if data, err := ioutil.ReadFile(path); err == nil {
+		if doc, err := parseConfigDoc(data); err == nil {
+			pins = doc.settings().Controller.Pins
+		}
+	}
+
+	base := ControllerInfo{Supported: true, Firmware: sim.firmware, Protocol: 1, AllowedPins: sim.allowed, MaxSliders: sim.max}
+
+	applying := base
+	applying.State = ControllerApplying
+	applying.AppliedPins = []int{}
+	f.setController(applying)
+
+	time.AfterFunc(sim.applyDelay, func() {
+		done := base
+
+		if len(validatePins(pins, ControllerInfo{Supported: true, AllowedPins: sim.allowed, MaxSliders: sim.max})) > 0 {
+			done.State = ControllerError
+			done.Error = "pins_invalid"
+			done.AppliedPins = []int{}
+		} else {
+			done.State = ControllerReady
+			done.AppliedPins = append([]int{}, pins...)
+		}
+
+		f.lock.Lock()
+		sim.appliedCount = len(done.AppliedPins)
+		f.lock.Unlock()
+
+		f.setController(done)
+	})
+}
+
+func (s *controllerSim) firmwareIf() string {
+	if s.legacy {
+		return ""
+	}
+
+	return s.firmware
+}
+
+func (s *controllerSim) protocolIf() int {
+	if s.legacy {
+		return 0
+	}
+
+	return 1
+}
+
+func (s *controllerSim) allowedIf() []int {
+	if s.legacy {
+		return []int{}
+	}
+
+	return s.allowed
+}
+
+func (s *controllerSim) maxIf() int {
+	if s.legacy {
+		return 0
+	}
+
+	return s.max
+}
+
+func (f *FakeBackend) setController(c ControllerInfo) {
+	if c.AllowedPins == nil {
+		c.AllowedPins = []int{}
+	}
+
+	if c.AppliedPins == nil {
+		c.AppliedPins = []int{}
+	}
+
+	f.SetController(c)
+}
+
 // SetWizardStepGap sets how long the simulated wizard waits per step
 func (f *FakeBackend) SetWizardStepGap(d time.Duration) {
 	f.lock.Lock()
@@ -119,6 +271,7 @@ func (f *FakeBackend) SetWizardStepGap(d time.Duration) {
 // EmitConfigReloaded simulates deej having reloaded config.yaml
 func (f *FakeBackend) EmitConfigReloaded() {
 	f.emit(Event{Name: EventConfig})
+	f.simulateApply()
 }
 
 // PublishSliders delivers a sample to all slider subscribers without ever blocking: a subscriber with a
@@ -247,6 +400,14 @@ func (f *FakeBackend) SubscribeSliders() (<-chan SliderSample, func()) {
 
 		delete(f.sliderSubs, id)
 	}
+}
+
+// Controller implements ControllerSource
+func (f *FakeBackend) Controller() ControllerInfo {
+	f.lock.Lock()
+	defer f.lock.Unlock()
+
+	return f.controller
 }
 
 // Autostart implements AutostartControl

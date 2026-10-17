@@ -23,6 +23,7 @@
         <li><a href="#status" data-i18n="nav.status"></a></li>
         <li><a href="#sliders" data-i18n="nav.sliders"></a></li>
         <li><a href="#connection" data-i18n="nav.connection"></a></li>
+        <li><a href="#controller" data-i18n="nav.controller"></a></li>
         <li><a href="#behaviour" data-i18n="nav.behaviour"></a></li>
         <li><a href="#calibration" data-i18n="nav.calibration"></a></li>
       </ul>
@@ -108,6 +109,49 @@
         <span class="field-error" id="err-connection_timeout_seconds" role="alert"></span>
       </label>
     </details>
+  </section>
+
+  <section class="card" id="controller" aria-labelledby="h-controller">
+    <h2 id="h-controller" data-i18n="controller.title"></h2>
+    <p class="lead" data-i18n="controller.lead"></p>
+
+    <div class="status-line"><span class="dot" id="ctl-dot"></span><span id="ctl-state"></span></div>
+    <p class="muted" id="ctl-note"></p>
+    <p class="field-error" id="err-controller" role="alert"></p>
+
+    <div id="ctl-defaults-box" hidden>
+      <p id="ctl-defaults-text" class="muted"></p>
+      <div class="row">
+        <button type="button" class="btn" id="ctl-customize" data-i18n="controller.customize"></button>
+      </div>
+    </div>
+
+    <div id="ctl-editor" hidden>
+      <label class="field">
+        <span class="name" data-i18n="controller.count"></span>
+        <input type="number" id="ctl-count" min="1" step="1" inputmode="numeric" class="narrow">
+        <span class="muted small" id="ctl-count-hint"></span>
+        <span class="field-error" id="err-controller_pins" role="alert"></span>
+      </label>
+      <fieldset>
+        <legend data-i18n="controller.pins_legend"></legend>
+        <div class="pin-grid" id="ctl-pins"></div>
+        <p class="muted small" id="ctl-pins-hint"></p>
+      </fieldset>
+      <p class="muted small" id="ctl-changed-hint" hidden data-i18n="controller.changed_hint"></p>
+    </div>
+
+    <div class="row" id="ctl-reset-row" hidden>
+      <button type="button" class="btn" id="ctl-reset" data-i18n="controller.use_defaults"></button>
+    </div>
+
+    <div class="notice" id="ctl-cal-hint" role="status" hidden>
+      <span data-i18n="controller.cal_hint"></span>
+      <span class="actions">
+        <button type="button" class="btn small primary" id="ctl-cal-start" data-i18n="controller.cal_button"></button>
+        <button type="button" class="btn small" id="ctl-cal-later" data-i18n="controller.cal_later"></button>
+      </span>
+    </div>
   </section>
 
   <section class="card" id="behaviour" aria-labelledby="h-behaviour">
