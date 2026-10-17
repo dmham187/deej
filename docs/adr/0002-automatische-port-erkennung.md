@@ -123,12 +123,39 @@ USB-Seriell-Wandler, sondern nutzt das in den Chip integrierte
 - Firmware-Kennung (Option C) wird in [ADR-0006](0006-firmware-protokoll-esp32.md)
   behandelt.
 
+## Ergänzung 2026-10-17: Umsetzung (Branch `feature/port-autodetect`)
+
+- **Bibliothek:** `go.bug.st/serial` **v1.6.2** wird nur für die Enumeration
+  (`enumerator`) genutzt, `jacobsa/go-serial` bleibt für das Öffnen und Lesen.
+  Version 1.6.2 statt der neuesten, weil v1.8.0 das `go`-Directive in
+  `go.mod` auf 1.25 hebt und den Abhängigkeitsgraphen aufbläht.
+- **Code:** `pkg/deej/serial_discovery.go` (neu), kleine Hooks in `serial.go`
+  und `config.go`. Tests in `serial_discovery_test.go`.
+- **Config:** `com_port: auto` ist der neue Default (auch beim Fehlen des
+  Schlüssels); feste Werte wie `COM4` funktionieren unverändert. Optional
+  `usb_ids`. Built-in-Liste: `303A:*`, `10C4:EA60`, `1A86:*`, `0403:6001`,
+  `2341:*`, `2A03:*`.
+- **Probing:** Ein Kandidat gilt nach 3 gültigen Zeilen innerhalb von 3 s als
+  Controller. Der gelesene Puffer wird an die Sitzung weitergereicht, der Port
+  wird **nicht** ein zweites Mal geöffnet. Der zuletzt erfolgreiche Port wird
+  bei Wiederverbindung zuerst und ohne Verifikation geöffnet.
+- **Abweichung von der Entscheidung oben:** Der letzte erfolgreiche Port wird
+  nur im Speicher gehalten, **nicht** in `preferences.yaml` gespeichert. Nach
+  einem Neustart findet die VID/PID-Suche den Controller ohnehin; die
+  Persistenz brächte kaum Nutzen und würde ein Schreiben der internen Config
+  nötig machen.
+- **Hinweis zu Firmware, die nur bei Änderung sendet:** Ohne Heartbeat
+  (ADR-0006) würde das Probing einen ruhenden Controller nicht erkennen. Mit
+  Heartbeat im 1-s-Takt dauert die Erkennung etwa 3 s.
+- **Am echten Gerät geprüft** (ESP32-C3 Super Mini, Windows): Enumeration liefert
+  `COM6` mit `303A:1001`, die Erkennung findet den Controller in ca. 30 ms mit
+  der aktuellen Firmware.
+
 ## Offene Fragen
 
-- Wechsel der Serial-Bibliothek ja/nein (`go.bug.st/serial` für Enumeration
-  und Öffnen, oder nur Enumeration).
-- Verhalten beim Öffnen des C3-Ports unter Windows (DTR/RTS) ist am echten
-  Gerät zu verifizieren.
+- Das Verhalten bei laufendem Betrieb (Port-Öffnen löst ggf. einen Reset des C3
+  aus) ist beim Umstecken zu beobachten; bisher keine Auffälligkeiten beim
+  Probing.
 
 ## Akzeptanzkriterien
 

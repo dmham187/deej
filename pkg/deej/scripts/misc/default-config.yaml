@@ -18,8 +18,10 @@ slider_mapping:
 # set this to true if you want the controls inverted (i.e. top is 0%, bottom is 100%)
 invert_sliders: false
 
-# settings for connecting to the arduino board
-com_port: COM4
+# settings for connecting to the controller
+# com_port: "auto" finds the controller by itself (USB serial devices that stream deej data)
+# or set a fixed port like COM4 (Windows) or /dev/ttyACM0 (Linux)
+com_port: auto
 baud_rate: 9600
 
 # adjust the amount of signal noise reduction depending on your hardware quality
