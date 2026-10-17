@@ -2,7 +2,7 @@
 
 - **Status:** Proposed
 - **Datum:** 2026-10-17
-- **Betrifft:** `arduino/deej-esp32c3`, `pkg/deej/serial*.go`, `pkg/deej/gui`, Protokoll (ADR-0006)
+- **Betrifft:** `arduino/deej-esp32c3`, `pkg/deej/serial*.go`, `pkg/deej/config.go`, `pkg/deej/gui`, Protokoll (ADR-0006)
 
 ## Kontext
 
@@ -24,79 +24,119 @@ schreibt nichts auf die serielle Verbindung. Zusätzlich plant der Nutzer ein
 Display (OLED oder größer, noch offen); auch das bräuchte einen Weg vom PC zum
 Controller.
 
+Alles andere, was man in deej einstellt (Zuordnung, Invertieren, Rauschfilter,
+Port, Kalibrierung), liegt schon auf dem PC und berührt die Firmware nicht.
+
 ## Entscheidungstreiber
 
 - Einstellungen ändern ohne neu zu flashen und ohne Arduino IDE.
-- Die Original-Sketche und Firmware ohne diese Funktion müssen weiter laufen;
-  die GUI muss erkennen, ob eine Firmware das kann.
+- Die Original-Sketche und die Firmware 0.2.0 müssen weiter laufen; die GUI muss
+  erkennen, ob eine Firmware das kann.
 - Ungültige Werte dürfen den Controller nicht unbrauchbar machen (Pins, die
   USB belegen, Strapping-Pins).
-- Die Einstellungen gehören zum Gerät: ein anderer PC mit demselben Controller
-  soll dasselbe Verhalten sehen.
-- Kalibrierung (ADR-0007) hängt von den Rohwerten ab, Änderungen an Pins oder
-  Skalierung müssen das berücksichtigen.
+- **Eine** Quelle für Einstellungen. Kalibrierung (ADR-0007) liegt auf dem PC und
+  hängt von den Rohwerten und Pins ab.
+- Der Controller muss auch ohne laufendes deej sinnvoll starten.
 
 ## Betrachtete Optionen
 
-### Option A: Befehlskanal über die vorhandene serielle Verbindung, Speicherung im Controller
-Der PC sendet Textzeilen, die Firmware antwortet mit `!`-Zeilen und speichert
-die Werte im nichtflüchtigen Speicher (`Preferences`/NVS des ESP32).
-- (+) Kein neuer Weg, nur eine Richtung mehr im bestehenden Protokoll.
-- (+) Wirkt sofort, überlebt Neustart, gehört zum Gerät.
-- (+) Dieselbe Strecke dient später dem Display.
-- (−) Die Firmware braucht Eingabe-Parsing, Prüfung und Speicherlogik.
+### Option A1: Der PC schickt die Werte bei jedem Verbinden, die Firmware hält sie nur im RAM
+Die Einstellungen stehen in `config.yaml`. Sobald deej den Controller erkannt
+hat, sendet es die Werte per Befehl; die Firmware übernimmt sie sofort. Ohne PC
+läuft sie mit eingebauten Standardwerten.
+- (+) Eine Quelle (`config.yaml`), die GUI schreibt sie bereits.
+- (+) Kein NVS-Code, kein Speichern im Controller, Firmware wird einfacher.
+- (+) Pin-Änderung und Kalibrierung lassen sich am selben Ort zusammen behandeln.
+- (−) Die Werte liegen nicht im Gerät: Ein anderer PC oder ein serieller Monitor
+  sieht nur die Standardwerte.
+
+### Option A2: Die Firmware speichert die Werte selbst (NVS)
+- (+) Das Gerät bringt seine Einstellungen überall mit.
+- (−) Mehr Firmware-Code (Speichern, Zurücksetzen), zwei Orte für Einstellungen.
+- (−) Pins können sich ändern, ohne dass die Kalibrierung auf dem PC es merkt.
 
 ### Option B: Firmware aus der GUI heraus flashen
-Die GUI bringt eine fertige Firmware mit und schreibt sie per `esptool`.
-- (+) Auch Updates der Firmware wären möglich.
-- (−) Größter Aufwand und Risiko (falscher Port, abgebrochener Vorgang).
-- (−) Einstellungen blieben einkompiliert, nur das Werkzeug wäre bequemer.
-- Bleibt als eigene spätere ADR denkbar.
+Würde Updates der Firmware erlauben, ist aber aufwendig und riskant (falscher
+Port, abgebrochener Vorgang) und löst die Frage der Einstellungen nicht. Bleibt als
+eigene spätere ADR denkbar.
 
 ### Option C: Sketch aus der GUI erzeugen und mit `arduino-cli` bauen
-- (−) Setzt eine Toolchain beim Nutzer voraus. Verworfen.
+Setzt eine Toolchain beim Nutzer voraus. Verworfen.
 
 ## Entscheidung (vorgeschlagen)
 
-**Option A**, schrittweise:
+**Option A1.**
 
-1. **Fähigkeiten melden.** Der PC sendet `?caps`. Die Firmware antwortet mit
-   `!caps|<version>|<einstellung>=<min>..<max>|...` und nennt zusätzlich die
-   erlaubten Pins. Antwortet sie nicht (Original-Sketch, alte Firmware),
-   bleibt der Abschnitt „Controller“ in der GUI ausgeblendet. Das ist die
-   Rückwärtskompatibilität: unbekannte Eingaben ignorieren die Original-Sketche.
-2. **Lesen und Schreiben.** `?get` listet die aktuellen Werte, `!set|<name>|<wert>`
-   setzt einen Wert, die Firmware prüft und antwortet mit `!ok` oder
-   `!err|set_invalid|<name>`. `!save` schreibt in den NVS, `!reset` stellt die
-   Werkseinstellungen wieder her.
-3. **Zustand im Controller ist maßgeblich.** Die GUI liest ihn und zeigt ihn an,
-   `config.yaml` bekommt keine Firmware-Werte.
-4. **Pins prüft die Firmware.** Sie lehnt Pins ab, die nicht als ADC1-Eingang
-   taugen oder von USB bzw. dem Start belegt sind. Die GUI zeigt nur die
-   gemeldeten erlaubten Pins an.
-5. **Änderung von Pins oder Anzahl macht die Kalibrierung ungültig.** Die GUI
-   weist darauf hin und bietet die Kalibrierung an (oder setzt sie zurück).
-6. **GUI:** neuer Abschnitt „Controller“ mit Version, Slider-Anzahl und Pins,
-   Glättung, Schwellen und Heartbeat; erweiterte Fehlererkennungswerte unter
-   „Advanced“. Speichern wirkt sofort am Gerät.
+### Befehle (PC → Controller, Textzeilen mit CRLF)
 
-Die konkrete Liste der Einstellungen und das Zeilenformat werden bei der
-Umsetzung festgelegt und in dieser ADR ergänzt.
+- `?caps`: Die Firmware antwortet `!caps|<protokollversion>|fw=<version>|<einstellung>=<min>..<max>|...`
+  und nennt die erlaubten Pins. Eine Firmware ohne diese Funktion antwortet nicht.
+- `!set|<name>|<wert>`: setzt einen Wert im RAM. Antwort `!ok|set|<name>` oder
+  `!err|set_invalid|<name>`.
+- `!apply`: übernimmt alle gesetzten Werte auf einmal (misst ab dann mit den neuen
+  Pins und der neuen Anzahl) und antwortet `!ok|apply`.
+- `!defaults`: stellt die eingebauten Standardwerte wieder her.
+
+Die Original-Sketche ignorieren eingehende Bytes. Das genaue Zeilenformat und die
+Liste der Einstellungen werden bei der Umsetzung festgelegt und hier ergänzt.
+
+### Ablauf beim Verbinden (Client)
+
+1. Verbinden und Verifizieren wie bisher (ADR-0002, ADR-0003). Das Verifizieren
+   bleibt passiv, es wird nichts gesendet.
+2. Danach `?caps`. Kommt innerhalb von etwa 1,5 s keine Antwort, gilt die
+   Firmware als „ohne Einstellungen“: Der Abschnitt „Controller“ der GUI bleibt
+   ausgeblendet und deej arbeitet wie bisher.
+3. Antwortet sie, sendet deej die Werte aus `config.yaml` (`!set`, dann `!apply`).
+4. Bis `!ok|apply` bestätigt ist, **ignoriert der Client Slider-Zeilen**, damit
+   Lautstärken nicht mit der falschen Anzahl oder Zuordnung flackern. Bleibt die
+   Bestätigung nach einem Timeout aus, arbeitet deej mit dem, was ankommt, und
+   zeigt einen Hinweis.
+5. Ändert der Nutzer die Werte in der GUI, wird `config.yaml` geschrieben; der
+   Hot-Reload führt dieselben Schritte 3 und 4 aus, **ohne Neustart des Controllers**.
+
+### Verhalten des Controllers
+
+- **Start ohne deej:** läuft mit den Standardwerten, misst, sendet aber nichts,
+  solange der Port nicht offen ist (wie in 0.2.0).
+- **deej beendet, Controller bleibt eingesteckt:** behält die letzten Werte im
+  RAM bis zum Stromverlust. Beim nächsten Start schickt deej sie neu.
+- **Neustart des ESP** (z. B. Watchdog, Strom): zurück auf Standardwerte; beim
+  nächsten Verbinden schickt deej sie wieder. Der Client erkennt den Neustart
+  an `!info|boot|... reset=...` und setzt die Werte erneut.
+- Ein Neustart zum Übernehmen ist nicht nötig; `ESP.restart()` bleibt als
+  Notlösung.
+
+### Pins und Kalibrierung
+
+- Die Firmware prüft Pins und lehnt solche ab, die nicht als ADC1-Eingang taugen
+  oder von USB bzw. dem Start belegt sind. Die GUI bietet nur die gemeldeten
+  erlaubten Pins an.
+- Ändert der Nutzer Pins oder Anzahl, weist die GUI darauf hin, dass die
+  Kalibrierung neu aufgenommen werden sollte (ADR-0007), und bietet sie an.
+
+### GUI
+
+Neuer Abschnitt „Controller“ mit Version, Slider-Anzahl und Pins, Glättung,
+Schwellen und Heartbeat; erweiterte Fehlererkennungswerte unter „Advanced“.
+Speichern schreibt `config.yaml` und löst obigen Ablauf aus.
 
 ## Konsequenzen
 
-- Die Firmware liest erstmals vom PC. Das braucht nicht blockierendes Parsen in
-  `loop()` und Obergrenzen für Zeilenlängen, damit Müll auf der Leitung nichts
-  zerstört.
-- Die Arrays für Slider werden auf eine feste Obergrenze dimensioniert
-  (z. B. 8) statt auf `NUM_SLIDERS`. Der C3 Super Mini hat nur fünf ADC1-Pins.
+- Die Firmware liest erstmals vom PC: nicht blockierendes Parsen in `loop()`,
+  Obergrenzen für Zeilenlängen, damit Müll auf der Leitung nichts zerstört.
+- Die Arrays für Slider werden auf eine feste Obergrenze dimensioniert (z. B. 8),
+  damit Anzahl und Pins im Betrieb geändert werden können. Der C3 Super Mini hat
+  nur fünf ADC1-Pins.
 - Der Client schreibt zum ersten Mal auf die serielle Verbindung. Das gehört in
-  den Supervisor (ADR-0003) und darf nie den Lesepfad blockieren.
-- Beim Öffnen des Ports (Auto-Erkennung, ADR-0002) bleibt die Verbindung
-  passiv. `?caps` wird erst nach der Verifikation gesendet.
+  den Supervisor (ADR-0003) und darf den Lesepfad nie blockieren.
+- Die `config.yaml` bekommt einen neuen Abschnitt für den Controller; fehlt er,
+  gelten die Standardwerte der Firmware. Bestehende Configs bleiben gültig.
 - Das Protokoll braucht eine Versionsnummer, damit spätere Erweiterungen
   (Display) erkennbar sind.
-- Die Original-Firmware wird nicht verändert.
+- Die Original-Firmware und Firmware 0.2.0 werden nicht verändert.
+- Ein anderer PC mit demselben Controller hat die Einstellungen nicht, bis dort
+  eine passende `config.yaml` liegt.
 
 ## Offene Fragen
 
@@ -106,9 +146,10 @@ Umsetzung festgelegt und in dieser ADR ergänzt.
 - **Soll die GUI die Firmware auch flashen können (Option B)?** Das wäre eine
   eigene ADR.
 - **Display:** Sobald entschieden ist, ob OLED oder größer, ist zu prüfen, ob das
-  Befehlsformat dafür reicht oder getrennte Nachrichten nötig sind.
-- Soll die Firmware beim Start ein Zeitfenster anbieten, in dem sie auf
-  Konfiguration wartet, oder jederzeit antworten? (Vorschlag: jederzeit.)
+  Befehlsformat dafür reicht. Ein Display braucht seine Einstellungen eventuell
+  schon beim Start, bevor der PC da ist (dann Standardwerte oder A2 für diese).
+- Wie lange wartet der Client auf `?caps` und auf `!ok|apply` (Vorschlag 1,5 s
+  und 1 s)?
 - Wie wird mit zwei Quellen für die Slider-Anzahl umgegangen, wenn der Client
   eine andere Zahl erkennt als die Firmware meldet?
 
@@ -116,11 +157,14 @@ Umsetzung festgelegt und in dieser ADR ergänzt.
 
 - [ ] Die GUI erkennt, ob die Firmware Einstellungen unterstützt, und blendet den
       Abschnitt sonst aus.
-- [ ] Eine Änderung der Slider-Anzahl wirkt ohne Neuflashen und bleibt nach dem
-      Trennen und Wieder-Anstecken erhalten.
+- [ ] Eine Änderung der Slider-Anzahl wirkt ohne Neuflashen und ohne Neustart des
+      Controllers.
+- [ ] Nach Neustart des Controllers oder von deej gelten dieselben Werte wie
+      zuvor, ohne Zutun des Nutzers.
+- [ ] Ohne deej startet der Controller mit Standardwerten und bleibt nutzbar.
 - [ ] Ungültige Werte und Pins werden von Firmware und GUI abgelehnt, das Gerät
       bleibt nutzbar.
 - [ ] Original-Sketche und die Firmware 0.2.0 laufen unverändert weiter.
 - [ ] Nach einer Pin-Änderung weist die GUI auf die Kalibrierung hin.
-- [ ] Tests mit simuliertem Port für Parsing und Fehlerfälle; kein Blockieren des
-      Lesepfads durch Schreibvorgänge.
+- [ ] Tests mit simuliertem Port für Parsing, Timeout und Fehlerfälle; Schreiben
+      blockiert den Lesepfad nicht.
