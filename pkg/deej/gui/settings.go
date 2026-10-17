@@ -19,6 +19,15 @@ type Settings struct {
 	USBIDs                      []string            `json:"usb_ids"`
 	ReconnectMaxIntervalSeconds int                 `json:"reconnect_max_interval_seconds"`
 	ConnectionTimeoutSeconds    int                 `json:"connection_timeout_seconds"`
+	Controller                  ControllerSettings  `json:"controller"`
+}
+
+// ControllerSettings is the controller: section of config.yaml (ADR-0012)
+type ControllerSettings struct {
+
+	// Pins are the GPIO numbers of the sliders, slider 0 first. Empty means the firmware's own defaults, and
+	// no controller: section in the file
+	Pins []int `json:"pins"`
 }
 
 // config.yaml keys. They match the ones in pkg/deej/config.go
@@ -31,6 +40,8 @@ const (
 	keyUSBIDs        = "usb_ids"
 	keyReconnect     = "reconnect_max_interval_seconds"
 	keyTimeout       = "connection_timeout_seconds"
+	keyController    = "controller"
+	keyPins          = "pins"
 )
 
 // the defaults deej uses for keys that are missing from the file
@@ -43,6 +54,9 @@ const (
 
 	maxSliderIndex = 255
 	maxTargetLen   = 200
+
+	// the most sliders any controller supports (pkg/deej/serial_caps.go). The controller itself may say less
+	maxControllerSliders = 8
 )
 
 // DefaultSettings returns what deej uses when config.yaml is empty or missing
@@ -55,6 +69,7 @@ func DefaultSettings() Settings {
 		USBIDs:                      []string{},
 		ReconnectMaxIntervalSeconds: defaultReconnect,
 		ConnectionTimeoutSeconds:    defaultTimeout,
+		Controller:                  ControllerSettings{Pins: []int{}},
 	}
 }
 
@@ -103,6 +118,11 @@ const (
 	CodeCalibrationNA        = "calibration_unavailable"
 	CodeAutostartFailed      = "autostart_failed"
 	CodeUnsupportedMediaType = "unsupported_media_type"
+
+	CodePinInvalid    = "controller_pin_invalid"
+	CodePinDuplicate  = "controller_pin_duplicate"
+	CodePinNotAllowed = "controller_pin_not_allowed"
+	CodeTooManyPins   = "controller_too_many_pins"
 )
 
 // AllErrorCodes lists every error code the server can send, so that a test can check the locale has them
@@ -113,6 +133,7 @@ func AllErrorCodes() []string {
 		CodeTargetTooLong, CodeValidationFailed, CodeConfigChanged, CodeConfigUnreadable, CodeWriteFailed,
 		CodeBadRequest, CodeNotConnected, CodeBusy, CodeInternal, CodeBadHost, CodeBadToken, CodeBadOrigin,
 		CodeNotFound, CodeMethodNotAllowed, CodeCalibrationNA, CodeAutostartFailed, CodeUnsupportedMediaType,
+		CodePinInvalid, CodePinDuplicate, CodePinNotAllowed, CodeTooManyPins,
 	}
 }
 
@@ -122,12 +143,26 @@ var usbIDPattern = regexp.MustCompile(`^[0-9A-Fa-f]{1,8}:([0-9A-Fa-f]{1,8}|\*)$`
 var noiseLevels = []string{"low", "default", "high"}
 
 // Validate checks the settings with the rules of pkg/deej/config.go and returns normalised settings
-// (trimmed names, "auto" in lower case, no duplicate targets, no empty sliders) plus all problems found
+// (trimmed names, "auto" in lower case, no duplicate targets, no empty sliders) plus all problems found.
+// The slider pins are only checked against the limits every controller has, see ValidateFor
 func (s Settings) Validate() (Settings, []FieldError) {
+	return s.ValidateFor(ControllerInfo{})
+}
+
+// ValidateFor is Validate, and additionally checks controller.pins against what the connected controller
+// reported (allowed pins, most sliders), if it did
+func (s Settings) ValidateFor(controller ControllerInfo) (Settings, []FieldError) {
 	var problems []FieldError
 
 	out := s
 	out.SliderMapping = map[string][]string{}
+	out.Controller.Pins = []int{}
+
+	problems = append(problems, validatePins(s.Controller.Pins, controller)...)
+
+	if len(s.Controller.Pins) > 0 {
+		out.Controller.Pins = append([]int{}, s.Controller.Pins...)
+	}
 
 	// baud rate and intervals
 	if s.BaudRate <= 0 {
@@ -255,6 +290,76 @@ func (s Settings) Validate() (Settings, []FieldError) {
 	return out, problems
 }
 
+// validatePins applies the rules of the firmware and of pkg/deej/serial_caps.go: 1..max different, non-negative
+// GPIO numbers, each of them among the controller's allowed pins if it reported any
+func validatePins(pins []int, controller ControllerInfo) []FieldError {
+	var problems []FieldError
+
+	max := maxControllerSliders
+	if controller.Supported && controller.MaxSliders > 0 && controller.MaxSliders < max {
+		max = controller.MaxSliders
+	}
+
+	if len(pins) > max {
+		problems = append(problems, FieldError{Field: keyController + "." + keyPins, Code: CodeTooManyPins,
+			Message: fmt.Sprintf("The controller supports at most %d sliders.", max),
+			Params:  map[string]interface{}{"max": max, "count": len(pins)}})
+	}
+
+	seen := map[int]int{}
+	checkAllowed := controller.Supported && len(controller.AllowedPins) > 0
+
+	for i, pin := range pins {
+		field := fmt.Sprintf("%s.%s.%d", keyController, keyPins, i)
+		_, duplicate := seen[pin]
+
+		switch {
+		case pin < 0:
+			problems = append(problems, FieldError{Field: field, Code: CodePinInvalid,
+				Message: fmt.Sprintf("%d is not a valid pin number.", pin),
+				Params:  map[string]interface{}{"pin": pin, "n": i}})
+
+		case duplicate:
+			problems = append(problems, FieldError{Field: field, Code: CodePinDuplicate,
+				Message: fmt.Sprintf("Pin %d is used by another slider already.", pin),
+				Params:  map[string]interface{}{"pin": pin, "n": i}})
+
+		case checkAllowed && !containsInt(controller.AllowedPins, pin):
+			problems = append(problems, FieldError{Field: field, Code: CodePinNotAllowed,
+				Message: fmt.Sprintf("Pin %d can't be used for a slider on this controller.", pin),
+				Params:  map[string]interface{}{"pin": pin, "n": i}})
+		}
+
+		seen[pin] = i
+	}
+
+	return problems
+}
+
+func containsInt(list []int, value int) bool {
+	for _, item := range list {
+		if item == value {
+			return true
+		}
+	}
+
+	return false
+}
+
+func equalInts(a, b []int) bool {
+	if len(a) != len(b) {
+		return false
+	}
+
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+
+	return true
+}
+
 func hasControlChars(s string) bool {
 	for _, r := range s {
 		if r < 0x20 || r == 0x7f {
@@ -304,7 +409,8 @@ func equalSettings(a, b Settings) bool {
 		return false
 	}
 
-	return equalStrings(a.USBIDs, b.USBIDs) && equalMappings(a.SliderMapping, b.SliderMapping)
+	return equalStrings(a.USBIDs, b.USBIDs) && equalMappings(a.SliderMapping, b.SliderMapping) &&
+		equalInts(a.Controller.Pins, b.Controller.Pins)
 }
 
 func equalStrings(a, b []string) bool {

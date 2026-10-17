@@ -36,6 +36,9 @@ type configStore struct {
 	// announces our own write to the config watcher
 	noteSelfWrite func(sum [32]byte)
 
+	// what the connected controller reported, to check controller.pins against (may be nil)
+	controller func() ControllerInfo
+
 	// serialises saves
 	lock sync.Mutex
 }
@@ -91,7 +94,12 @@ func (s *configStore) save(want Settings, baseRevision string) (Settings, string
 	s.lock.Lock()
 	defer s.lock.Unlock()
 
-	normalized, problems := want.Validate()
+	var controller ControllerInfo
+	if s.controller != nil {
+		controller = s.controller()
+	}
+
+	normalized, problems := want.ValidateFor(controller)
 	if len(problems) > 0 {
 		return Settings{}, "", &apiError{Status: http.StatusBadRequest, Code: CodeValidationFailed,
 			Message: "Some settings are invalid.", Fields: problems}

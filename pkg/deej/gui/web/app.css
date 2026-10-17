@@ -634,6 +634,66 @@ summary {
   margin: 6px 0 0;
 }
 
+/* ---- controller ---- */
+
+.pin-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 10px;
+  margin: 4px 0 8px;
+}
+
+.pin-row {
+  display: grid;
+  gap: 4px;
+}
+
+.pin-row label {
+  font-size: 0.95rem;
+  color: var(--muted);
+}
+
+.pin-row select {
+  width: 100%;
+}
+
+.pin-dup {
+  color: var(--bad);
+  font-size: 0.875rem;
+  min-height: 0;
+}
+
+.notice {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  margin-top: 12px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--accent);
+  background: var(--accent-soft);
+}
+
+.notice .actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.dot.ready {
+  background: var(--ok);
+}
+
+.dot.applying {
+  background: var(--warn);
+}
+
+.dot.error {
+  background: var(--bad);
+}
+
 /* ---- calibration ---- */
 
 .wizard {

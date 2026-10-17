@@ -202,10 +202,53 @@ func (d *configDoc) settings() Settings {
 			if v, err := strconv.Atoi(strings.TrimSpace(e.val.Value)); err == nil && v >= 0 {
 				s.ConnectionTimeoutSeconds = v
 			}
+
+		case keyController:
+			s.Controller.Pins = controllerPinsFromNode(e.val)
 		}
 	}
 
 	return s
+}
+
+// controllerPinsFromNode reads controller.pins the way pkg/deej/config.go does: a list of 1 to 8 different,
+// non-negative whole numbers. Anything else counts as absent (deej then warns and uses the firmware defaults)
+func controllerPinsFromNode(section *yaml.Node) []int {
+	none := []int{}
+
+	if section.Kind != yaml.MappingNode {
+		return none
+	}
+
+	for i := 0; i+1 < len(section.Content); i += 2 {
+		if strings.ToLower(section.Content[i].Value) != keyPins {
+			continue
+		}
+
+		list := section.Content[i+1]
+		if list.Kind != yaml.SequenceNode {
+			return none
+		}
+
+		pins := []int{}
+
+		for _, item := range list.Content {
+			value, err := strconv.ParseInt(strings.TrimSpace(item.Value), 0, 32)
+			if item.Kind != yaml.ScalarNode || item.Tag != "!!int" || err != nil {
+				return none
+			}
+
+			pins = append(pins, int(value))
+		}
+
+		if len(validatePins(pins, ControllerInfo{})) > 0 || len(pins) == 0 {
+			return none
+		}
+
+		return pins
+	}
+
+	return none
 }
 
 // stringsFromNode reads a list of strings the way viper's GetStringSlice does
@@ -289,6 +332,7 @@ func patchConfig(data []byte, want Settings) (out []byte, changed bool, err erro
 		current.ReconnectMaxIntervalSeconds != want.ReconnectMaxIntervalSeconds || fresh)
 	p.scalar(keyTimeout, strconv.Itoa(want.ConnectionTimeoutSeconds),
 		current.ConnectionTimeoutSeconds != want.ConnectionTimeoutSeconds || fresh)
+	p.controller(current, want)
 
 	if len(p.edits) == 0 {
 		return data, false, nil
@@ -377,6 +421,109 @@ func (p *patcher) usbIDs(current, want Settings, fresh bool) {
 	} else {
 		p.appendAtEnd(lines)
 	}
+}
+
+// renderPins renders the slider pins as a flow sequence: [0, 1, 2]
+func renderPins(pins []int) string {
+	items := make([]string, len(pins))
+	for i, pin := range pins {
+		items[i] = strconv.Itoa(pin)
+	}
+
+	return "[" + strings.Join(items, ", ") + "]"
+}
+
+// controller sets controller.pins. No pins means the firmware defaults: the key goes away, and the section
+// with it if nothing else is in there
+func (p *patcher) controller(current, want Settings) {
+	if equalInts(current.Controller.Pins, want.Controller.Pins) {
+		return
+	}
+
+	pins := want.Controller.Pins
+
+	e, ok := findEntry(p.doc.top, keyController)
+	if !ok {
+		if len(pins) > 0 {
+			p.appendAtEnd([]string{keyController + ":", "  " + keyPins + ": " + renderPins(pins)})
+		}
+
+		return
+	}
+
+	// "controller:" with nothing in it, "controller: {pins: [...]}", or something that isn't a mapping at all:
+	// write the section new. Other keys of a flow mapping are kept
+	if e.val.Kind != yaml.MappingNode || e.val.Style&yaml.FlowStyle != 0 {
+		var lines []string
+
+		if len(pins) > 0 {
+			lines = append(lines, keyController+":", "  "+keyPins+": "+renderPins(pins))
+		}
+
+		if e.val.Kind == yaml.MappingNode {
+			others := otherSectionLines(e.val, "  ")
+
+			if len(others) > 0 && len(lines) == 0 {
+				lines = append(lines, keyController+":")
+			}
+
+			lines = append(lines, others...)
+		}
+
+		p.add(e.start, e.end, withLineComment(lines, entryComment(e)))
+
+		return
+	}
+
+	entries := computeEntries(e.val, p.doc.lines, e.end)
+	old, hasPins := findEntry(entries, keyPins)
+
+	switch {
+	case len(pins) == 0:
+		switch {
+		case !hasPins:
+		case len(entries) == 1:
+			p.add(e.start, e.end, nil)
+		default:
+			p.add(old.start, old.end, nil)
+		}
+
+	case hasPins:
+		indent := strings.Repeat(" ", old.key.Column-1)
+		p.add(old.start, old.end, withLineComment([]string{indent + keyPins + ": " + renderPins(pins)}, entryComment(old)))
+
+	default:
+		indent := strings.Repeat(" ", entries[0].key.Column-1)
+		after := entries[len(entries)-1].end
+		p.add(after+1, after, []string{indent + keyPins + ": " + renderPins(pins)})
+	}
+}
+
+// otherSectionLines renders the keys of a flow mapping other than pins as block lines
+func otherSectionLines(section *yaml.Node, indent string) []string {
+	rest := &yaml.Node{Kind: yaml.MappingNode}
+
+	for i := 0; i+1 < len(section.Content); i += 2 {
+		if strings.ToLower(section.Content[i].Value) != keyPins {
+			rest.Content = append(rest.Content, section.Content[i], section.Content[i+1])
+		}
+	}
+
+	if len(rest.Content) == 0 {
+		return nil
+	}
+
+	out, err := yaml.Marshal(rest)
+	if err != nil {
+		return nil
+	}
+
+	var lines []string
+	for _, line := range strings.Split(strings.TrimRight(string(out), "\r\n"), "\n") {
+		lines = append(lines, indent+line)
+	}
+
+	return lines
 }
 
 // mapping updates slider_mapping slider by slider

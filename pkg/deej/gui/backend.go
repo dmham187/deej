@@ -176,11 +176,59 @@ type CalibrationControl interface {
 	ResetCalibration() error
 }
 
+// Controller settings states as sent to the page (ADR-0012)
+const (
+
+	// ControllerUnknown: nothing is known (not connected, or the controller hasn't answered yet)
+	ControllerUnknown = "unknown"
+
+	// ControllerLegacy: the firmware has no settings support
+	ControllerLegacy = "legacy"
+
+	// ControllerApplying: settings were sent and are not confirmed yet
+	ControllerApplying = "applying"
+
+	// ControllerReady: the controller runs with the settings from config.yaml
+	ControllerReady = "ready"
+
+	// ControllerError: the settings could not be applied, see ControllerInfo.Error
+	ControllerError = "error"
+)
+
+// ControllerInfo describes what the controller's firmware can be configured to do and what it was told
+type ControllerInfo struct {
+
+	// State is one of the Controller* constants
+	State string `json:"state"`
+
+	// Supported is true if the firmware reported its capabilities (they stay known after a disconnect)
+	Supported bool `json:"supported"`
+
+	Firmware string `json:"firmware,omitempty"`
+	Protocol int    `json:"protocol,omitempty"`
+
+	// AllowedPins are the GPIOs the firmware accepts for sliders, MaxSliders the most sliders it supports
+	AllowedPins []int `json:"allowed_pins"`
+	MaxSliders  int   `json:"max_sliders"`
+
+	// AppliedPins are the slider pins the controller confirmed. Empty: its defaults, or not known
+	AppliedPins []int `json:"applied_pins"`
+
+	// Error is a short code while State is ControllerError: pins_invalid, set_invalid, apply_timeout, caps_malformed
+	Error string `json:"error,omitempty"`
+}
+
+// ControllerSource reports the controller's settings support
+type ControllerSource interface {
+	Controller() ControllerInfo
+}
+
 // Event names on the server-sent events stream
 const (
 	EventConnection  = "connection"
 	EventCalibration = "calibration"
 	EventConfig      = "config"
+	EventController  = "controller"
 )
 
 // Event is something that happened in deej the page wants to know about. Data is JSON-encoded
@@ -203,5 +251,6 @@ type Backend interface {
 	SliderSource
 	AutostartControl
 	CalibrationControl
+	ControllerSource
 	EventSource
 }
