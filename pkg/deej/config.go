@@ -2,7 +2,6 @@ package deej
 
 import (
 	"fmt"
-	"path"
 	"strings"
 	"time"
 
@@ -73,8 +72,8 @@ const (
 	defaultConnectionTimeout   = 5
 )
 
-// has to be defined as a non-constant because we're using path.Join
-var internalConfigPath = path.Join(".", logDirectory)
+// resolved at runtime: the logs directory next to the executable
+var internalConfigPath = logDirectoryPath()
 
 var defaultSliderMapping = func() *sliderMap {
 	emptyMap := newSliderMap()
