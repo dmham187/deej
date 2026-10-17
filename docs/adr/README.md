@@ -16,6 +16,7 @@ Dieses Verzeichnis hält die Architekturentscheidungen dieses Forks von
 | [0006](0006-firmware-protokoll-esp32.md) | Firmware und Protokoll (ESP32-C3, Heartbeat) | Proposed |
 | [0007](0007-slider-kalibrierung.md) | Slider-Kalibrierung | Proposed |
 | [0008](0008-logging-in-datei.md) | Logging in Datei bei allen Build-Typen | Accepted |
+| [0009](0009-gui-umsetzung.md) | Umsetzung der Konfigurations-GUI | Proposed |
 
 Neue ADRs: [0000-template.md](0000-template.md) kopieren, nächste freie Nummer
 vergeben, in diese Tabelle eintragen.
