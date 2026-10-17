@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"runtime"
 	"syscall"
 
@@ -19,6 +20,26 @@ func EnsureDirExists(path string) error {
 	}
 
 	return nil
+}
+
+// ExecutableDir returns the directory containing the running executable (symlinks resolved
+// where possible). If the executable path can't be determined, it returns the working
+// directory instead; an error is returned only if neither is available
+func ExecutableDir() (string, error) {
+	if exePath, err := os.Executable(); err == nil {
+		if resolved, err := filepath.EvalSymlinks(exePath); err == nil {
+			exePath = resolved
+		}
+
+		return filepath.Dir(exePath), nil
+	}
+
+	wd, err := os.Getwd()
+	if err != nil {
+		return "", fmt.Errorf("determine executable and working directory: %w", err)
+	}
+
+	return wd, nil
 }
 
 // FileExists checks if a file exists and is not a directory before we

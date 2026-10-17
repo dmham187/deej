@@ -42,12 +42,12 @@ func (d *Deej) recoverFromPanic() {
 	now := time.Now()
 
 	// that would suck
-	if err := util.EnsureDirExists(logDirectory); err != nil {
+	if err := util.EnsureDirExists(logDirectoryPath()); err != nil {
 		panic(fmt.Errorf("ensure crashlog dir exists: %w", err))
 	}
 
 	crashlogBytes := bytes.NewBufferString(fmt.Sprintf(crashMessage, now.Format(crashlogTimestampFormat), r, debug.Stack()))
-	crashlogPath := filepath.Join(logDirectory, fmt.Sprintf(crashlogFilename, now.Format(crashlogTimestampFormat)))
+	crashlogPath := filepath.Join(logDirectoryPath(), fmt.Sprintf(crashlogFilename, now.Format(crashlogTimestampFormat)))
 
 	// that would REALLY suck
 	if err := ioutil.WriteFile(crashlogPath, crashlogBytes.Bytes(), os.ModePerm); err != nil {
