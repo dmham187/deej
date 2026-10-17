@@ -19,4 +19,5 @@ require (
 	github.com/thoas/go-funk v0.7.0
 	go.bug.st/serial v1.6.2
 	go.uber.org/zap v1.15.0
+	golang.org/x/sys v0.0.0-20220829200755-d48e67d00261
 )

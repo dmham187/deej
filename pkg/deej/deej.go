@@ -64,7 +64,7 @@ func NewDeej(logger *zap.SugaredLogger, verbose bool) (*Deej, error) {
 	}
 
 	d.serial = serial
-	d.calibration = newCalibrationManager(logger, notifier, calibrationFilepath, serial,
+	d.calibration = newCalibrationManager(logger, notifier, calibrationFilePath(), serial,
 		func() bool { return config.InvertSliders })
 
 	sessionFinder, err := newSessionFinder(logger)
@@ -141,6 +141,9 @@ func (d *Deej) setupInterruptHandler() {
 
 func (d *Deej) run() {
 	d.logger.Info("Run loop starting")
+
+	// if autostart is on but points to an old location of deej, repair it
+	d.refreshAutostart()
 
 	// watch the config file for changes
 	go d.config.WatchConfigFileChanges()

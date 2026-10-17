@@ -42,6 +42,9 @@ func (d *Deej) initializeTray(onDone func()) {
 		refreshSessions := systray.AddMenuItem("Re-scan audio sessions", "Manually refresh audio sessions if something's stuck")
 		refreshSessions.SetIcon(icon.RefreshSessions)
 
+		autostart := systray.AddMenuItem(autostartMenuTxt, "Start deej automatically when you log in")
+		d.updateAutostartCheck(logger, autostart)
+
 		calibrate, resetCalibration := d.addCalibrationTrayItems()
 
 		if d.version != "" {
@@ -76,6 +79,12 @@ func (d *Deej) initializeTray(onDone func()) {
 					if err := util.OpenExternal(logger, editor, userConfigFilepath); err != nil {
 						logger.Warnw("Failed to open config file for editing", "error", err)
 					}
+
+				// toggle autostart
+				case <-autostart.ClickedCh:
+					logger.Info("Autostart menu item clicked, toggling autostart")
+
+					d.toggleAutostart(logger, autostart)
 
 				// refresh sessions
 				case <-refreshSessions.ClickedCh:
