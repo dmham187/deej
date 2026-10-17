@@ -36,6 +36,8 @@ func (d *Deej) initializeTray(onDone func()) {
 
 		systray.AddSeparator()
 
+		settings := systray.AddMenuItem("Settings...", "Open deej's settings in your browser")
+
 		editConfig := systray.AddMenuItem("Edit configuration", "Open config file with notepad")
 		editConfig.SetIcon(icon.EditConfig)
 
@@ -66,6 +68,13 @@ func (d *Deej) initializeTray(onDone func()) {
 					logger.Info("Quit menu item clicked, stopping")
 
 					d.signalStop()
+
+				// settings page
+				case <-settings.ClickedCh:
+					logger.Info("Settings menu item clicked, opening the settings page")
+
+					// starting the server and the browser can take a moment, keep the tray responsive
+					go d.openSettings(logger)
 
 				// edit config
 				case <-editConfig.ClickedCh:
