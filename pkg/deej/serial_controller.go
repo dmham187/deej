@@ -134,6 +134,7 @@ type controllerLink struct {
 	// controller.pins as of the last config load (nil: the firmware's defaults), and how often it was set
 	wanted         []int
 	wantedVersions int
+	wantedInvalid  bool
 
 	// the conversation of the current connection, nil between connections
 	current *controllerSession
@@ -195,6 +196,21 @@ func (l *controllerLink) setWanted(pins []int) {
 	l.wantedVersions++
 }
 
+// setWantedInvalid records that controller.pins is set but unusable (see CanonicalConfig.ControllerPinsInvalid)
+func (l *controllerLink) setWantedInvalid(invalid bool) {
+	l.lock.Lock()
+	defer l.lock.Unlock()
+
+	l.wantedInvalid = invalid
+}
+
+func (l *controllerLink) wantedIsInvalid() bool {
+	l.lock.RLock()
+	defer l.lock.RUnlock()
+
+	return l.wantedInvalid
+}
+
 func (l *controllerLink) wantedPins() []int {
 	l.lock.RLock()
 	defer l.lock.RUnlock()
@@ -239,6 +255,7 @@ func (sio *SerialIO) OnControllerChange(callback func(ControllerInfo)) {
 // controllerConfigReloaded is called after every config reload
 func (sio *SerialIO) controllerConfigReloaded() {
 	sio.controller.setWanted(sio.deej.config.ControllerPins)
+	sio.controller.setWantedInvalid(sio.deej.config.ControllerPinsInvalid)
 
 	if c := sio.controller.session(); c != nil {
 		c.lock.Lock()
@@ -339,6 +356,7 @@ type controllerSession struct {
 	setFailed bool
 
 	lastWanted     []int
+	lastInvalid    bool
 	haveLastWanted bool
 
 	capsRetryTimer controllerTimer
@@ -572,10 +590,32 @@ func (c *controllerSession) becomeLegacy() {
 // push sends the pins of the config (or asks for the defaults, if the config has none)
 func (c *controllerSession) push() {
 	wanted := c.link.wantedPins()
+	invalid := c.link.wantedIsInvalid()
 
 	c.lastWanted = wanted
+	c.lastInvalid = invalid
 	c.haveLastWanted = true
 	c.setFailed = false
+
+	// a section that is there but unusable (a typo) must not turn into "firmware defaults": the controller
+	// keeps whatever it has until the config is fixed
+	if invalid {
+		c.logger.Warn("controller.pins in the config is not a usable list, leaving the controller's pins alone")
+
+		c.sio.controllerNotify("pins:invalid", "Controller settings not applied",
+			"controller.pins in config.yaml is not a usable list of GPIO numbers. The controller keeps its current pins.")
+
+		c.link.update(func(i *ControllerInfo) {
+			i.State = ControllerError
+			i.Error = controllerErrPinsInvalid
+		})
+
+		if c.pending == 0 {
+			c.openGate()
+		}
+
+		return
+	}
 
 	if wanted != nil {
 		if err := validatePinList(wanted, c.caps.pins, c.caps.max); err != nil {
@@ -737,7 +777,8 @@ func (c *controllerSession) onReconfigure() {
 
 	wanted := c.link.wantedPins()
 
-	if c.haveLastWanted && equalInts(wanted, c.lastWanted) && (wanted == nil) == (c.lastWanted == nil) {
+	if c.haveLastWanted && equalInts(wanted, c.lastWanted) && (wanted == nil) == (c.lastWanted == nil) &&
+		c.link.wantedIsInvalid() == c.lastInvalid {
 		return
 	}
 

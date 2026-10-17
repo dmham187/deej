@@ -298,3 +298,18 @@ Einstellungen außer Pins und Anzahl, NVS, Flashen aus der GUI, Display. Nicht g
 (braucht Hardware): das Verhalten der Firmware 0.3.0 auf dem Controller und das Schreiben
 auf den echten seriellen Port unter Windows (z. B. ob das erste `?caps` ankommt, bevor
 die Firmware das Öffnen des Ports bemerkt hat; deshalb die Wiederholung).
+
+## Ergänzung 2026-10-17: Ergebnisse des Code-Reviews
+
+- **Ungültiges `controller.pins`:** Ein vorhandener, aber unbrauchbarer Eintrag (Tippfehler) wird
+  nicht mehr wie ein fehlender Abschnitt behandelt. Der Client sendet dann **nichts** (insbesondere
+  kein `!defaults`), der Controller behält seine Pins, und es gibt eine Meldung. Nur ein wirklich
+  fehlender Abschnitt führt zu `!defaults`.
+- **Feste Ports:** Bei `com_port: COM4` (und beim zuletzt genutzten Port nach einem Neuaufbau) findet
+  keine Verifikation statt. `?caps` geht dort an das Gerät, das der Nutzer ausdrücklich eingestellt hat.
+  Original-Sketche ignorieren die Eingabe. Die Aussage „nichts vor der Verifikation“ gilt nur für
+  `com_port: auto`.
+- **Bewusst nicht geändert:** Ändert die Seite Pins und ist die Pin-Liste für den verbundenen
+  Controller ungültig, lässt sich bis zur Korrektur nichts anderes speichern. Außerhalb des
+  einfachen Fall-Umschreibens (`controller:` als Flow-Mapping) formatiert der Patcher die übrigen
+  Schlüssel des Abschnitts neu.

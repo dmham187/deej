@@ -44,6 +44,10 @@ type CanonicalConfig struct {
 	// (or invalid) and the firmware uses its built-in defaults
 	ControllerPins []int
 
+	// true if controller.pins is set but not a usable list. The client then leaves the controller's pins alone,
+	// instead of treating a typo like an absent section and sending the firmware defaults
+	ControllerPinsInvalid bool
+
 	logger            *zap.SugaredLogger
 	notifier           Notifier
 	stopWatcherChannel chan bool
@@ -405,6 +409,7 @@ func (cc *CanonicalConfig) populateFromVipers() error {
 	cc.ConnectionTimeout = time.Duration(connectionTimeoutSeconds) * time.Second
 
 	cc.ControllerPins = cc.controllerPinsFromConfig()
+	cc.ControllerPinsInvalid = cc.ControllerPins == nil && cc.userConfig.IsSet(configKeyControllerPins)
 
 	cc.logger.Debug("Populated config fields from vipers")
 
@@ -419,7 +424,8 @@ func (cc *CanonicalConfig) onConfigReloaded() {
 	}
 }
 
-// controllerPinsFromConfig reads controller.pins. An invalid list is reported and treated like an absent one
+// controllerPinsFromConfig reads controller.pins. It returns nil for an absent section and for an invalid list;
+// ControllerPinsInvalid tells the two apart
 func (cc *CanonicalConfig) controllerPinsFromConfig() []int {
 	if !cc.userConfig.IsSet(configKeyControllerPins) {
 		return nil
@@ -427,7 +433,7 @@ func (cc *CanonicalConfig) controllerPinsFromConfig() []int {
 
 	pins, err := parseControllerPins(cc.userConfig.Get(configKeyControllerPins))
 	if err != nil {
-		cc.logger.Warnw("Invalid controller pins specified, using the firmware defaults",
+		cc.logger.Warnw("Invalid controller pins specified, the controller's pins are left alone",
 			"key", configKeyControllerPins,
 			"error", err)
 

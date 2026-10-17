@@ -167,6 +167,7 @@ func (sio *SerialIO) Start() error {
 	}
 
 	sio.controller.setWanted(cfg.ControllerPins)
+	sio.controller.setWantedInvalid(cfg.ControllerPinsInvalid)
 
 	go sio.supervise()
 

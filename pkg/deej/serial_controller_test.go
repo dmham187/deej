@@ -370,6 +370,44 @@ func TestInvalidPinsInTheConfigAreNotPushed(t *testing.T) {
 	}
 }
 
+func TestUnusableControllerPinsLeaveTheControllerAlone(t *testing.T) {
+	f := newFakeController(t)
+	f.firmware03("0,1,2,3,4")
+
+	sio, notifier, events := newTestSerialIO(t, &portScript{results: []interface{}{f}}, 0)
+
+	// controller.pins is there, but a typo made it unusable: the config reports nil pins and the invalid flag
+	sio.deej.config.ControllerPins = nil
+	sio.deej.config.ControllerPinsInvalid = true
+	sio.controller.timings = fastControllerTimings()
+
+	if err := sio.Start(); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+
+	waitForState(t, sio, StateConnected)
+
+	info := waitForController(t, sio, ControllerError)
+	if info.Error != controllerErrPinsInvalid {
+		t.Fatalf("unexpected error %q", info.Error)
+	}
+
+	time.Sleep(50 * time.Millisecond)
+
+	// nothing but the question: in particular no "!defaults", which would reset the controller's pins
+	if got := f.writes(); !equalStringLists(got, []string{"?caps"}) {
+		t.Fatalf("an unusable section must not change the controller, got %q", got)
+	}
+
+	if notifier.count() != 1 {
+		t.Fatalf("expected exactly one notification, got %v", notifier.titles)
+	}
+
+	// the sliders are not held back
+	f.say("100|200")
+	waitForEvent(t, events)
+}
+
 func TestMissingApplyConfirmationTimesOut(t *testing.T) {
 	f := newFakeController(t)
 

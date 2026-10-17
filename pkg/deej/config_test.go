@@ -73,6 +73,10 @@ func TestControllerPinsFromConfig(t *testing.T) {
 				t.Errorf("pins = %v, want %v", cc.ControllerPins, c.want)
 			}
 
+			if cc.ControllerPinsInvalid != c.warn {
+				t.Errorf("ControllerPinsInvalid = %v, want %v", cc.ControllerPinsInvalid, c.warn)
+			}
+
 			if warned := logs.Len() > 0; warned != c.warn {
 				t.Errorf("warned = %v (%v), want %v", warned, logs.All(), c.warn)
 			}
