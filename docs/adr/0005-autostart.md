@@ -113,3 +113,30 @@ Schalter ist daher zunächst nicht vorgesehen.
       deaktivieren; der Tray-Zustand folgt dem.
 - [ ] Verschobene Exe wird beim nächsten Start in den Eintrag übernommen.
 - [ ] Linux: `.desktop`-Datei wird angelegt/entfernt.
+
+## Ergänzung 2026-10-17: Umsetzung (Branch `feature/autostart`)
+
+- **Pfadauflösung** (`pkg/deej/paths.go`): `--config <pfad>` hat Vorrang, sonst
+  `config.yaml` neben der exe, sonst (Rückfall für `go run` und ältere
+  Gewohnheiten) im Arbeitsverzeichnis. Gibt es keine Datei, zeigt die
+  Fehlermeldung den Ort neben der exe. `calibration.yaml` liegt neben der
+  jeweils benutzten `config.yaml`; Logs und `preferences.yaml` liegen schon
+  neben der exe (ADR-0008).
+- **Windows:** Wert `deej` unter `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`
+  mit quotiertem absolutem Pfad, bei gesetztem `--config` samt Argument.
+  Umsetzung in `autostart_windows.go`, Tests mit einem eigenen Testschlüssel
+  unter `HKCU\Software\deej-test`, der Run-Schlüssel bleibt unberührt.
+- **Linux:** `~/.config/autostart/deej.desktop` (beachtet `XDG_CONFIG_HOME`);
+  Dateiformat und Quoting sind plattformunabhängig getestet. Der Linux-Code
+  wurde hier **nicht kompiliert und nicht ausgeführt** (das Tray-Paket braucht
+  cgo/GTK).
+- **Tray:** Menüeintrag „Start with Windows“ bzw. „Start at login“ mit Haken.
+  Der Haken wird beim Anzeigen und nach jedem Klick aus dem Betriebssystem
+  gelesen, nicht aus der Config.
+- **Selbstheilung:** Beim Start wird ein aktiver Eintrag, der auf einen anderen
+  Pfad zeigt, auf die laufende exe aktualisiert. Autostart wird nie von selbst
+  eingeschaltet.
+- **Geprüft:** Eine exe, die mit Arbeitsverzeichnis `C:\Windows\System32`
+  gestartet wurde, fand `config.yaml` neben sich und schrieb ihr Log dorthin.
+- **Offen:** Startverzögerung und einmaliges Anbieten beim ersten Start sind
+  nicht umgesetzt. systemd-User-Unit unter Linux ebenfalls nicht.

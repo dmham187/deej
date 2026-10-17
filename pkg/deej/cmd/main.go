@@ -12,12 +12,14 @@ var (
 	versionTag string
 	buildType  string
 
-	verbose bool
+	verbose    bool
+	configPath string
 )
 
 func init() {
 	flag.BoolVar(&verbose, "verbose", false, "show verbose logs (useful for debugging serial)")
 	flag.BoolVar(&verbose, "v", false, "shorthand for --verbose")
+	flag.StringVar(&configPath, "config", "", "path to config.yaml (default: next to the executable)")
 	flag.Parse()
 }
 
@@ -40,6 +42,10 @@ func main() {
 	// provide a fair warning if the user's running in verbose mode
 	if verbose {
 		named.Debug("Verbose flag provided, all log messages will be shown")
+	}
+
+	if configPath != "" {
+		deej.SetConfigPath(configPath)
 	}
 
 	// create the deej instance
