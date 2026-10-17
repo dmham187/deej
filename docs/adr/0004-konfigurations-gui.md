@@ -121,11 +121,21 @@ später ein WebView-Fenster (D) ohne API-Änderung möglich bleibt.
 - Folgearbeit: `tray.go` erhält Einträge „Einstellungen…“, Verbindungsstatus
   und Autostart-Häkchen.
 
+## Ergänzung 2026-10-17: Antworten auf offene Fragen
+
+- **Browser genügt.** Option A ist damit bestätigt; Option D bleibt als
+  spätere Erweiterung möglich.
+- **Sprache:** Zunächst nur Englisch, aber **mehrsprachigkeitsfähig** von
+  Anfang an: Alle Texte stehen in Sprachdateien (`locales/en.json`, per
+  `go:embed`), die Oberfläche greift nur über Schlüssel darauf zu. Eine
+  weitere Sprache (z. B. `de.json`) ist dann nur eine neue Datei plus
+  Auswahl in den Einstellungen bzw. Browser-Sprache als Default. Fehlende
+  Schlüssel fallen auf Englisch zurück. Das gilt zunächst für die GUI; die
+  Texte der Tray-Menüs und Benachrichtigungen sollen später denselben Katalog
+  nutzen.
+
 ## Offene Fragen
 
-- Reicht dir eine Browser-Oberfläche, oder ist ein eigenes Fenster (ohne
-  Browser) Pflicht? Das würde auf Option B oder D hinauslaufen.
-- Sprache der Oberfläche: nur Deutsch, nur Englisch oder umschaltbar?
 - Soll die GUI auch die Firmware-Seite abdecken (z. B. Slider-Anzahl, Pins)
   oder nur den PC-Client?
 - Kommentarerhaltendes Schreiben der Config: Aufwand akzeptabel, oder reicht

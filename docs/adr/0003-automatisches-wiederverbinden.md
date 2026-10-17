@@ -99,14 +99,24 @@ connection_timeout_seconds: 5
 - Folgearbeit: `Stop()` muss blockierungsfrei sein (aktuell sendet es auf
   einen ungepufferten Kanal; ohne lauschende Goroutine blockiert es).
 
+## Ergänzung 2026-10-17: Umsetzung und Firmware-Verhalten
+
+Umgesetzt auf Branch `feature/auto-reconnect` (Supervisor in `serial.go`,
+Tests in `serial_test.go`, Status im Tray). Beim ersten fehlgeschlagenen
+Verbindungsversuch gibt es **eine** Benachrichtigung, danach keine mehr bis
+zum Verlust einer bestehenden Verbindung.
+
+Die Upstream-Firmware sendet **kontinuierlich alle 10 ms**, nicht bei Änderung.
+Gewünscht ist Senden bei Änderung. Dann darf das Stille-Timeout nicht auf
+„Sliderbewegung“ warten, sondern braucht einen **Heartbeat der Firmware**:
+siehe [ADR-0006](0006-firmware-protokoll-esp32.md). Bis die neue Firmware
+existiert, gilt `connection_timeout_seconds: 0` für Firmware, die nur bei
+Änderung sendet.
+
 ## Offene Fragen
 
-- Soll deej beim Start ohne Controller überhaupt eine Benachrichtigung zeigen
-  oder nur den Tray-Status „nicht verbunden“?
-- Sendet die finale Firmware kontinuierlich oder nur bei Änderung? Das
-  entscheidet, ob das „keine Daten“-Timeout zulässig ist.
 - Verhalten bei Systemstandby: Reicht Backoff, oder sollen wir Power-Events
-  auswerten?
+  auswerten? (Am echten Rechner zu prüfen.)
 
 ## Akzeptanzkriterien
 

@@ -99,16 +99,36 @@ mit Upstream klein zu halten (ADR-0001).
 - Die Erkennung wird bei **jedem** Verbindungsversuch ausgeführt, siehe
   ADR-0003.
 
+## Ergänzung 2026-10-17: Zielhardware und Baudrate
+
+Zielhardware ist ein **ESP32-C3 Super Mini**. Dieser hat keinen
+USB-Seriell-Wandler, sondern nutzt das in den Chip integrierte
+**USB-Serial/JTAG** (Espressif, VID `303A`, PID `1001`). Folgen:
+
+- Die Default-VID/PID-Liste enthält `303A:1001` an erster Stelle; die
+  Wandler-IDs der Tabelle oben bleiben für andere ESP-Boards drin.
+- **Baudrate ist bei nativem USB-CDC bedeutungslos** (die Übertragung läuft mit
+  USB-Geschwindigkeit, der Wert wird ignoriert). Entscheidung: der Default
+  `baud_rate: 9600` bleibt unverändert. Eine Änderung brächte nichts und würde
+  die Kompatibilität mit Standard-deej-Sketchen und UART-Boards (z. B. Nano)
+  gefährden. Bei ca. 25 Byte pro Zeile und 100 Zeilen/s ist selbst 9600
+  nicht der Engpass für UART-Betrieb; wer mehr will, stellt es in der Config
+  ein.
+- **Reset-Risiko beim Öffnen:** Beim USB-Serial/JTAG des C3 können
+  DTR/RTS-Wechsel einen Reset oder den Bootloader-Modus auslösen. Das Öffnen
+  der Ports im Probing (Option D) muss deshalb getestet werden; falls nötig
+  wird DTR/RTS nach dem Öffnen definiert gesetzt. Das Probing wird bei
+  Kandidaten mit passender VID/PID erfolgen, und ein Controller, der sich
+  gerade neu startet, wird durch die Wiederholversuche aus ADR-0003 erfasst.
+- Firmware-Kennung (Option C) wird in [ADR-0006](0006-firmware-protokoll-esp32.md)
+  behandelt.
+
 ## Offene Fragen
 
-- Welchen genauen ESP-Controller/USB-Chip nutzt du? (Bestimmt die
-  Default-VID/PID-Liste und ob natives USB-CDC im Spiel ist.)
-- Läuft die Firmware mit 9600 Baud wie Upstream oder schneller (ESP32 verträgt
-  115200)? Bei `auto` ist `baud_rate` weiterhin ein Pflichtparameter beim
-  Öffnen.
-- Soll die Firmware zusätzlich eine Kennung senden (Option C)? Das wäre eine
-  eigene Firmware-ADR.
-- Wechsel der Serial-Bibliothek ja/nein.
+- Wechsel der Serial-Bibliothek ja/nein (`go.bug.st/serial` für Enumeration
+  und Öffnen, oder nur Enumeration).
+- Verhalten beim Öffnen des C3-Ports unter Windows (DTR/RTS) ist am echten
+  Gerät zu verifizieren.
 
 ## Akzeptanzkriterien
 
