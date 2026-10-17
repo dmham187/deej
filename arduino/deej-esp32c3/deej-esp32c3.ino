@@ -2,10 +2,10 @@
 // and docs/adr/0010-firmware-diagnose.md)
 //
 // Board:  "Nologo ESP32C3 Super Mini" (or any ESP32-C3), "USB CDC On Boot: Enabled"
-// Wiring: 4 sliders on A0..A3 (GPIO0..GPIO3, all ADC1), 3.3V and GND
+// Wiring: 5 sliders on A0..A4 (GPIO0..GPIO4, all ADC1), 3.3V and GND
 //
 // Protocol (text lines, CRLF terminated, compatible with the original deej client):
-//   v0|v1|v2|v3         slider values 0..1023. Sent when a slider moved, and at least
+//   v0|v1|v2|v3|v4      slider values 0..1023. Sent when a slider moved, and at least
 //                       once per HEARTBEAT_MS so the PC can tell "idle" from "dead"
 //   !info|boot|<text>   the firmware just started
 //   !info|hello|<text>  the PC opened the serial port (the full slider line follows)
@@ -19,8 +19,8 @@
 
 #define FW_VERSION "0.2.0"
 
-const int NUM_SLIDERS = 4;
-const int analogInputs[NUM_SLIDERS] = {A0, A1, A2, A3};
+const int NUM_SLIDERS = 5;
+const int analogInputs[NUM_SLIDERS] = {A0, A1, A2, A3, A4};
 
 // the ADC is noisy: average several reads per slider
 const int ADC_SAMPLES = 8;
