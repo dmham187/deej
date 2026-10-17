@@ -1,6 +1,6 @@
 module github.com/omriharel/deej
 
-go 1.14
+go 1.16
 
 require (
 	github.com/fsnotify/fsnotify v1.4.9
@@ -20,4 +20,5 @@ require (
 	go.bug.st/serial v1.6.2
 	go.uber.org/zap v1.15.0
 	golang.org/x/sys v0.0.0-20220829200755-d48e67d00261
+	gopkg.in/yaml.v3 v3.0.1
 )
