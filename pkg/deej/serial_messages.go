@@ -70,7 +70,10 @@ func (sio *SerialIO) handleFirmwareMessage(logger *zap.SugaredLogger, line strin
 func (sio *SerialIO) notifyFirmwareError(message firmwareMessage) {
 	now := time.Now()
 
-	if last, seen := sio.firmwareErrorNotified[message.code]; seen && now.Sub(last) < firmwareErrorNotifyInterval {
+	// the text is part of the key, so two different faulty sliders are both announced
+	key := message.code + "|" + message.text
+
+	if last, seen := sio.firmwareErrorNotified[key]; seen && now.Sub(last) < firmwareErrorNotifyInterval {
 		return
 	}
 
@@ -78,7 +81,7 @@ func (sio *SerialIO) notifyFirmwareError(message firmwareMessage) {
 		sio.firmwareErrorNotified = map[string]time.Time{}
 	}
 
-	sio.firmwareErrorNotified[message.code] = now
+	sio.firmwareErrorNotified[key] = now
 
 	sio.deej.notifier.Notify("Controller reported a problem", describeFirmwareError(message))
 }
@@ -87,6 +90,10 @@ func describeFirmwareError(message firmwareMessage) string {
 	switch message.code {
 	case "adc_fail":
 		return "The controller couldn't read one of its sliders."
+
+	case "slider_fault":
+		return fmt.Sprintf("Slider %s (counted from 0, like in config.yaml) reads erratically. Check its wiring. "+
+			"deej keeps its last good value until it calms down.", message.text)
 	}
 
 	if message.text != "" {

@@ -1,6 +1,7 @@
 package deej
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -56,6 +57,41 @@ func TestFirmwareErrorNotifiesOnlyOnce(t *testing.T) {
 
 	if got := notifier.count(); got != 2 {
 		t.Fatalf("expected one notification per distinct error code, got %d", got)
+	}
+}
+
+func TestFaultySlidersAreAnnouncedSeparately(t *testing.T) {
+	conn := newFakeConn()
+	sio, notifier, _ := newTestSerialIO(t, &portScript{results: []interface{}{conn}}, 0)
+
+	if err := sio.Start(); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+
+	waitForState(t, sio, StateConnected)
+
+	conn.send(t, "!err|slider_fault|3\r\n")
+	conn.send(t, "!err|slider_fault|3\r\n") // the firmware repeats itself, once is enough
+	conn.send(t, "!err|slider_fault|1\r\n")
+	conn.send(t, "!info|slider_ok|3\r\n")
+
+	deadline := time.Now().Add(time.Second)
+	for notifier.count() < 2 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+
+	time.Sleep(20 * time.Millisecond)
+
+	if got := notifier.count(); got != 2 {
+		t.Fatalf("expected one notification per faulty slider, got %d", got)
+	}
+}
+
+func TestDescribeSliderFault(t *testing.T) {
+	text := describeFirmwareError(firmwareMessage{kind: "err", code: "slider_fault", text: "2"})
+
+	if !strings.Contains(text, "Slider 2") {
+		t.Fatalf("message should name the slider: %q", text)
 	}
 }
 

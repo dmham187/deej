@@ -1,6 +1,6 @@
 # ADR-0005: Autostart (wählbar)
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Datum:** 2026-10-17
 - **Betrifft:** neue Datei `pkg/deej/autostart_*.go`, `pkg/deej/config.go`, `pkg/deej/logger.go`, `pkg/deej/tray.go`
 

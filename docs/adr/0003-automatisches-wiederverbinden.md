@@ -1,6 +1,6 @@
 # ADR-0003: Automatisches Wiederverbinden
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Datum:** 2026-10-17
 - **Betrifft:** `pkg/deej/serial.go`, `pkg/deej/deej.go`, `pkg/deej/tray.go`
 
