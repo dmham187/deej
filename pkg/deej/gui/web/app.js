@@ -416,6 +416,7 @@
       }
     }).then(function () {
       state.saving = false;
+      renderController();
       updateSaveBar();
     });
   }
@@ -1114,7 +1115,7 @@
     var grid = $('#ctl-pins');
 
     // rebuilding closes an open drop-down: only do it when something shown has changed
-    var signature = JSON.stringify([pins, limits]);
+    var signature = JSON.stringify([pins, limits, state.fieldErrors.map(function (fe) { return fe.field; })]);
 
     if (grid.firstChild && grid.getAttribute('data-sig') === signature) {
       return;
@@ -1125,6 +1126,9 @@
 
     pins.forEach(function (pin, index) {
       var duplicate = pins.some(function (other, j) { return j !== index && other === pin; });
+
+      // the server says the same once the page was saved, then its text is the one to show
+      var reported = state.fieldErrors.some(function (fe) { return fe.field === PINS_FIELD + '.' + index; });
       var select = pinSelect(index, pin, limits);
 
       if (duplicate) {
@@ -1135,7 +1139,7 @@
       grid.appendChild(h('div', { class: 'pin-row' }, [
         h('label', { for: 'ctl-pin-' + index }, t('controller.pin_label', { n: index })),
         select,
-        h('span', { class: 'pin-dup', id: 'dup-ctl-pin-' + index }, duplicate ? t('errors.controller_pin_duplicate', { pin: pin, n: index }) : ''),
+        h('span', { class: 'pin-dup', id: 'dup-ctl-pin-' + index }, duplicate && !reported ? t('errors.controller_pin_duplicate', { pin: pin, n: index }) : ''),
         h('span', { class: 'field-error', id: 'err-ctl-pin-' + index, role: 'alert' })
       ]));
     });

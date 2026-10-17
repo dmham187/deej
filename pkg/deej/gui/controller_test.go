@@ -515,7 +515,7 @@ func TestSettingsRoundTripWithControllerPins(t *testing.T) {
 		t.Fatalf("%d %s", resp.StatusCode, data)
 	}
 
-	if !strings.HasSuffix(env.readConfig(), "controller:\n  pins: [0, 2, 3]\n") || !strings.HasPrefix(env.readConfig(), original) {
+	if !strings.HasSuffix(strings.ReplaceAll(env.readConfig(), "\r\n", "\n"), "controller:\n  pins: [0, 2, 3]\n") || !strings.HasPrefix(env.readConfig(), original) {
 		t.Errorf("unexpected file:\n%s", env.readConfig())
 	}
 

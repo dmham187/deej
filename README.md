@@ -52,8 +52,8 @@ The ESP32-C3 firmware is in [`arduino/deej-esp32c3`](./arduino/deej-esp32c3/deej
 
 1. In the Arduino IDE install the **esp32 by Espressif Systems** board package (tested with 3.3.11)
 2. Choose the board **Nologo ESP32C3 Super Mini** and set **USB CDC On Boot: Enabled**
-3. Set `NUM_SLIDERS` and `analogInputs` at the top of the sketch to your slider count and pins
-4. Upload. Close deej first, it holds the serial port
+3. Upload. Close deej first, it holds the serial port
+4. Slider count and pins are set from deej (settings page, section **Controller**, or `controller.pins` in `config.yaml`), no need to change the sketch. Without a setting the firmware uses 5 sliders on `A0`..`A4`
 
 With `arduino-cli` the board is `esp32:esp32:nologo_esp32c3_super_mini`.
 
@@ -64,8 +64,23 @@ What the firmware does:
 - Reports `fw=<version> sliders=<n> reset=<reason>` when the PC opens the port
 - Holds the last good value of a slider that reads erratically and reports it (`!err|slider_fault|<index>`)
 - Restarts itself if its main loop hangs (watchdog)
+- Version 0.3.0 and newer accept the slider pins from deej (see below). Without any command it behaves like 0.2.0
 
 The original Arduino sketches in [`arduino`](./arduino) still work: deej does not need the heartbeat, but then set `connection_timeout_seconds: 0` if your sketch only sends on change.
+
+### Choosing the slider pins from deej
+
+Firmware 0.3.0 can be told by deej which GPIOs the sliders are on, and how many there are. deej sends this every time it connects (and when you change it), the firmware keeps it in RAM only. After a restart without deej the firmware uses its built-in pins again.
+
+```yaml
+controller:
+  pins: [0, 1, 2, 3, 4]   # GPIO numbers, slider 0 first. The number of sliders is the length of the list
+```
+
+- On the ESP32-C3 Super Mini the choices are the ADC1 inputs `GPIO0`..`GPIO4`, at most 8 sliders are supported by the firmware. A list the controller can't use is not sent: deej shows a notification and keeps the controller's current pins
+- Without `controller:` deej asks the firmware for its defaults, so a controller that was set up earlier returns to them
+- With the original sketches and firmware 0.2.0 the setting is ignored: deej asks once (`?caps`), gets no answer and leaves the controller alone
+- After you change the pins or the number of sliders, calibrate again: the stored calibration belongs to the old pins
 
 > If you change the firmware's scaling, calibrate again: the calibration stores the raw values it saw.
 
@@ -126,6 +141,7 @@ noise_reduction: default
 | `reconnect_max_interval_seconds` | Longest pause between reconnect attempts | `10` |
 | `connection_timeout_seconds` | Renew the connection if the controller sends nothing for this long. `0` turns it off | `5` |
 | `usb_ids` | USB `VID:PID` list for auto detection (`*` accepts any product). Without it deej uses a built-in list: Espressif, CP210x, CH340, FTDI, Arduino | built-in |
+| `controller.pins` | GPIO numbers of the sliders, slider 0 first (the length is the slider count). Needs firmware 0.3.0 or newer, see [Firmware](#choosing-the-slider-pins-from-deej) | firmware defaults |
 
 Special targets: `master`, `mic`, `deej.unmapped` (all apps not bound to a slider). Windows only: `system` (system sounds), `deej.current` (active window), or a device's full name such as `Speakers (Realtek High Definition Audio)`.
 
@@ -165,6 +181,15 @@ Text lines terminated by CRLF, at 9600 baud for UART boards:
 512|0|1023|300|771        slider values 0..1023 (the original deej protocol)
 !info|boot|fw=0.2.0 ...    status from the firmware (ignored by the original client)
 !err|slider_fault|3        problem report, counted from slider 0
+```
+
+Firmware 0.3.0 and newer also read lines from the PC (CRLF or LF, 64 characters at most, anything else is ignored). deej sends them only after it recognised the controller:
+
+```
+?caps                           ->  !caps|1|fw=0.3.0|pins=0,1,2,3,4|max=8
+!set|pins|0,2,4                 ->  !ok|set|pins            (or !err|set_invalid|pins)
+!apply                          ->  !ok|apply               (a full slider line follows)
+!defaults                       ->  !ok|defaults
 ```
 
 The details are in [ADR-0006](./docs/adr/0006-firmware-protokoll-esp32.md) and [ADR-0010](./docs/adr/0010-firmware-diagnose.md).
