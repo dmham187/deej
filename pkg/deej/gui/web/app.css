@@ -110,6 +110,7 @@ body {
 }
 
 .top-inner {
+  position: relative;
   max-width: 900px;
   margin: 0 auto;
   padding: 10px var(--gutter) 0;
@@ -165,10 +166,22 @@ main {
   gap: 16px;
 }
 
+/* banners float over the page below the top bar instead of pushing it down, so showing or hiding one never
+   moves what the user is looking at */
 #banners {
+  position: absolute;
+  left: var(--gutter);
+  right: var(--gutter);
+  top: 100%;
   display: grid;
   gap: 8px;
-  padding-bottom: 10px;
+  padding-top: 8px;
+  pointer-events: none;
+}
+
+#banners .banner {
+  pointer-events: auto;
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.18);
 }
 
 #banners:empty {
@@ -224,15 +237,16 @@ p {
   padding: 10px 14px;
   border-radius: 10px;
   border: 1px solid var(--border);
-  background: var(--info-soft);
+  /* the tint sits on an opaque card colour, banners float over text */
+  background: linear-gradient(var(--info-soft), var(--info-soft)), var(--card);
 }
 
 .banner.warn {
-  background: var(--warn-soft);
+  background: linear-gradient(var(--warn-soft), var(--warn-soft)), var(--card);
 }
 
 .banner.error {
-  background: var(--bad-soft);
+  background: linear-gradient(var(--bad-soft), var(--bad-soft)), var(--card);
   border-color: var(--bad);
 }
 

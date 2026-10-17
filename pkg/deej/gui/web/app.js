@@ -835,7 +835,7 @@
 
     var input = document.getElementById('in-' + index);
     if (input) {
-      input.focus();
+      input.focus({ preventScroll: true });
     }
   }
 
@@ -940,6 +940,12 @@
     var focusId = active && active.id && $('#slider-list').contains(active) ? active.id : '';
 
     var list = $('#slider-list');
+
+    // rebuilding empties the list for a moment. Without these two lines the page gets shorter, the browser
+    // moves the scroll position up, and the page jumps (and, with smooth scrolling, travels) back afterwards
+    var scrollY = window.pageYOffset;
+    list.style.minHeight = list.offsetHeight + 'px';
+
     clear(list);
     miniBars = {};
 
@@ -951,10 +957,13 @@
 
     $('#add-slider').disabled = rows >= MAX_SLIDERS;
 
+    list.style.minHeight = '';
+    window.scrollTo({ top: scrollY, left: window.pageXOffset, behavior: 'instant' });
+
     if (focusId) {
       var again = document.getElementById(focusId);
       if (again) {
-        again.focus();
+        again.focus({ preventScroll: true });
       }
     }
 
