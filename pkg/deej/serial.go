@@ -659,17 +659,9 @@ func (sio *SerialIO) handleLine(logger *zap.SugaredLogger, line string) {
 			continue
 		}
 
-		// map the value from raw to a "dirty" float between 0 and 1 (e.g. 0.15451...)
-		// this is a plain linear mapping unless the slider has been calibrated (ADR-0007)
-		dirtyFloat := calibration.Scalar(sliderIdx, number)
-
-		// normalize it to an actual volume scalar between 0.0 and 1.0 with 2 points of precision
-		normalizedScalar := util.NormalizeScalar(dirtyFloat)
-
-		// if sliders are inverted, take the complement of 1.0
-		if sio.deej.config.InvertSliders {
-			normalizedScalar = 1 - normalizedScalar
-		}
+		// map the raw value to a volume scalar between 0.0 and 1.0: calibration (ADR-0007), two points of
+		// precision, and the complement of 1.0 if sliders are inverted
+		normalizedScalar := volumeScalar(calibration, sliderIdx, number, sio.deej.config.InvertSliders)
 
 		// check if it changes the desired state (could just be a jumpy raw slider value)
 		if util.SignificantlyDifferent(sio.currentSliderPercentValues[sliderIdx], normalizedScalar, sio.deej.config.NoiseReductionLevel) {

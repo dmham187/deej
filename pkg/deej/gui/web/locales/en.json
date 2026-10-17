@@ -129,6 +129,7 @@
   "errors.com_port_empty": "Choose automatic detection or enter a port name.",
   "errors.com_port_invalid": "The port name contains invalid characters.",
   "errors.slider_index_invalid": "\"{value}\" is not a valid slider number (0 to {max}).",
+  "errors.slider_index_duplicate": "Slider {index} is listed more than once.",
   "errors.target_empty": "Slider {index} has an empty target.",
   "errors.target_invalid": "A target of slider {index} contains invalid characters.",
   "errors.target_too_long": "A target of slider {index} is longer than {max} characters.",

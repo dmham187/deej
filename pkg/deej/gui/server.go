@@ -43,6 +43,7 @@ type server struct {
 	port     int
 	http     *http.Server
 	hub      *hub
+	routes   map[string]map[string]handler
 
 	idleTimeout time.Duration
 
@@ -117,6 +118,7 @@ func newServer(opts serverOptions) (*server, error) {
 	}
 
 	s.hub = newHub(func(bool) { s.reconcilePump() })
+	s.routes = s.apiRoutes()
 	s.touch()
 
 	s.http = &http.Server{
@@ -395,10 +397,11 @@ func decodeBody(r *http.Request, v interface{}) error {
 
 // ---- API ----
 
-func (s *server) routeAPI(w http.ResponseWriter, r *http.Request) {
-	type handler func(w http.ResponseWriter, r *http.Request)
+type handler func(w http.ResponseWriter, r *http.Request)
 
-	routes := map[string]map[string]handler{
+// apiRoutes maps path and method to the handler. It is built once per server
+func (s *server) apiRoutes() map[string]map[string]handler {
+	return map[string]map[string]handler{
 		"/api/info":               {http.MethodGet: s.handleInfo},
 		"/api/settings":           {http.MethodGet: s.handleGetSettings, http.MethodPut: s.handlePutSettings},
 		"/api/targets":            {http.MethodGet: s.handleTargets},
@@ -413,8 +416,10 @@ func (s *server) routeAPI(w http.ResponseWriter, r *http.Request) {
 		"/api/events":             {http.MethodGet: s.handleEvents},
 		"/api/ping":               {http.MethodPost: func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) }},
 	}
+}
 
-	methods, ok := routes[strings.TrimSuffix(r.URL.Path, "/")]
+func (s *server) routeAPI(w http.ResponseWriter, r *http.Request) {
+	methods, ok := s.routes[strings.TrimSuffix(r.URL.Path, "/")]
 	if !ok {
 		writeError(w, newAPIError(http.StatusNotFound, CodeNotFound, "Unknown API endpoint."))
 		return

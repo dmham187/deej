@@ -134,6 +134,13 @@ func (s *configStore) save(want Settings, baseRevision string) (Settings, string
 		}
 	}
 
+	// narrow the window in which an editor's write could be lost: look at the file once more right before
+	// replacing it. (Replacing a file by renaming can't be made fully atomic against other writers)
+	if again, _, readErr := s.read(); readErr != nil || revisionOf(again) != revisionOf(data) {
+		return Settings{}, "", newAPIError(http.StatusConflict, CodeConfigChanged,
+			"config.yaml was changed by someone else since it was loaded.")
+	}
+
 	if s.noteSelfWrite != nil {
 		s.noteSelfWrite(sha256.Sum256(patched))
 	}

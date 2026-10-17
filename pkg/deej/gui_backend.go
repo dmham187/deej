@@ -230,12 +230,7 @@ func (d *Deej) sliderSample(sample RawSample) gui.SliderSample {
 	percent := make([]float64, len(sample.Values))
 
 	for i, raw := range sample.Values {
-		value := util.NormalizeScalar(calibration.Scalar(i, raw))
-		if invert {
-			value = 1 - value
-		}
-
-		percent[i] = math.Round(float64(value)*1000) / 1000
+		percent[i] = math.Round(float64(volumeScalar(calibration, i, raw, invert))*1000) / 1000
 	}
 
 	return gui.SliderSample{Raw: sample.Values, Percent: percent}
@@ -272,7 +267,7 @@ func (b *guiBackend) Calibration() gui.CalibrationInfo {
 	b.lock.Unlock()
 
 	info := gui.CalibrationInfo{
-		Available:  b.d.calibration != nil,
+		Available:  true,
 		Running:    running,
 		Calibrated: b.d.calibration.calibratedSliders(),
 		LastResult: result,

@@ -4,6 +4,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/omriharel/deej/pkg/deej/util"
 )
 
 // the parts of SerialIO that the calibration needs (ADR-0007): raw value subscriptions, suspending move
@@ -94,4 +96,17 @@ func (sio *SerialIO) moveEventsSuspended() bool {
 // publishRaw is called by handleLine with the raw values of a line, only if someone is subscribed
 func (sio *SerialIO) publishRaw(values []int) {
 	sio.raw.publish(RawSample{At: time.Now(), Values: values})
+}
+
+// volumeScalar turns a raw slider reading into the volume deej applies: calibration (if the slider has one),
+// two points of precision, then the complement of 1.0 if sliders are inverted. handleLine and the settings
+// page's live bars both use it, so they always agree
+func volumeScalar(calibration *Calibration, sliderIdx int, raw int, invert bool) float32 {
+	value := util.NormalizeScalar(calibration.Scalar(sliderIdx, raw))
+
+	if invert {
+		value = 1 - value
+	}
+
+	return value
 }

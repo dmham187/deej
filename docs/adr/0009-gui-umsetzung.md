@@ -301,3 +301,29 @@ keine Generics.
 - [ ] Ein stehender SSE-Client blockiert weder Serial-Leser noch Server.
 - [ ] Nach 10 Minuten Leerlauf ist der Listener geschlossen.
 - [ ] Alle UI-Texte kommen aus `en.json`; fehlende Schlüssel fallen auf Englisch zurück.
+
+## Ergänzung 2026-10-17: Ergebnisse des Code-Reviews
+
+Behoben:
+- **Datenrennen im Session-Map:** `lastSessionRefresh` und `unmappedSessions` werden jetzt über
+  `refreshLock` geschützt, weil Tray, Slider-Pfad und Einstellungsseite sie aus verschiedenen
+  Goroutinen lesen und schreiben.
+- **Speichern gegen parallele Bearbeitung:** `save()` liest die Datei unmittelbar vor dem Ersetzen
+  noch einmal und meldet bei Abweichung `config_changed`. Ein Rest-Zeitfenster bleibt, weil das
+  Ersetzen per Umbenennen gegenüber fremden Schreibern nicht atomar sein kann.
+- **Zeilenenden:** Unveränderte Zeilen behalten ihr eigenes Zeilenende, und eine fehlende letzte
+  Zeilenschaltung bleibt fehlend.
+- **USB-IDs:** Die Seite akzeptiert bis zu 8 Hex-Ziffern, wie der Parser in `serial_discovery.go`.
+- **Doppelte Sliderschlüssel** (`"1"` und `"01"`) werden mit `slider_index_duplicate` abgelehnt.
+- **Doppelte Logik:** `handleLine` und die Live-Balken nutzen dieselbe Funktion `volumeScalar`.
+- Routentabelle wird einmal pro Server gebaut; tote Prüfung `Available` entfernt.
+
+Bewusst nicht geändert:
+- **Token in der Befehlszeile des Browser-Starts:** Die URL mit Token steht kurz in der
+  Befehlszeile von `rundll32`/`xdg-open`. Prozesse desselben Benutzers könnten die
+  Einstellungs-API damit aufrufen, sie könnten aber ebenso direkt `config.yaml` oder die Registry
+  ändern. Für andere Benutzer sind Befehlszeilen nicht lesbar. Eine Verbesserung (einmaliges
+  Start-Token, das gegen ein Sitzungstoken getauscht wird) wäre möglich, bräuchte aber Änderungen an
+  Server und Seite und wird auf später verschoben.
+- **`/api/ports` liest die Config bei jedem Aufruf neu:** eine kleine Datei, selten aufgerufen;
+  Zwischenspeichern lohnt den Aufwand nicht.

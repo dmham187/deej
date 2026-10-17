@@ -32,7 +32,8 @@ type entry struct {
 // configDoc is a parsed config.yaml
 type configDoc struct {
 	lines       []string
-	eol         string
+	eols        []string // the line ending each original line had ("" for a last line without one)
+	eol         string   // the line ending used for lines we add
 	trailingEOL bool
 	bom         bool
 
@@ -61,13 +62,26 @@ func parseConfigDoc(data []byte) (*configDoc, error) {
 	body := strings.TrimSuffix(text, "\n")
 	if body != "" || d.trailingEOL {
 		d.lines = strings.Split(body, "\n")
+		d.eols = make([]string, len(d.lines))
+
 		for i, line := range d.lines {
+			d.eols[i] = "\n"
+			if strings.HasSuffix(line, "\r") {
+				d.eols[i] = "\r\n"
+			}
+
 			d.lines[i] = strings.TrimSuffix(line, "\r")
+		}
+
+		// the last line has no line ending of its own if the file doesn't end with one
+		if !d.trailingEOL {
+			d.eols[len(d.eols)-1] = ""
 		}
 	}
 
 	if d.trailingEOL && body == "" {
 		d.lines = []string{""}
+		d.eols = []string{d.eol}
 	}
 
 	var doc yaml.Node
@@ -600,10 +614,15 @@ func (d *configDoc) apply(edits []edit, fresh bool) []byte {
 		return edits[i].seq < edits[j].seq
 	})
 
-	var out []string
+	// every output line remembers its own ending, so that lines nobody touched keep theirs byte for byte
+	type outLine struct{ text, eol string }
+
+	var out []outLine
 
 	if fresh && len(d.lines) == 0 {
-		out = append(out, strings.Split(strings.TrimSuffix(newConfigHeader, "\n"), "\n")...)
+		for _, header := range strings.Split(strings.TrimSuffix(newConfigHeader, "\n"), "\n") {
+			out = append(out, outLine{header, d.eol})
+		}
 	}
 
 	next := 0
@@ -614,7 +633,9 @@ func (d *configDoc) apply(edits []edit, fresh bool) []byte {
 		// insertions and replacements that begin here
 		for next < len(edits) && edits[next].start == lineNo {
 			e := edits[next]
-			out = append(out, e.lines...)
+			for _, line := range e.lines {
+				out = append(out, outLine{line, d.eol})
+			}
 
 			if e.end >= e.start && e.end > skipUntil {
 				skipUntil = e.end
@@ -631,13 +652,33 @@ func (d *configDoc) apply(edits []edit, fresh bool) []byte {
 			continue
 		}
 
-		out = append(out, d.lines[lineNo-1])
+		out = append(out, outLine{d.lines[lineNo-1], d.eols[lineNo-1]})
 	}
 
-	text := strings.Join(out, d.eol) + d.eol
+	var text strings.Builder
+
 	if d.bom {
-		text = "\xef\xbb\xbf" + text
+		text.WriteString("\xef\xbb\xbf")
 	}
 
-	return []byte(text)
+	for i, line := range out {
+		eol := line.eol
+
+		switch {
+		case i == len(out)-1:
+			// a file that didn't end with a line ending doesn't get one
+			eol = d.eol
+			if !d.trailingEOL && len(d.lines) > 0 {
+				eol = ""
+			}
+
+		case eol == "":
+			eol = d.eol
+		}
+
+		text.WriteString(line.text)
+		text.WriteString(eol)
+	}
+
+	return []byte(text.String())
 }

@@ -536,7 +536,7 @@ func TestValidationErrorsWriteNothing(t *testing.T) {
 	bad.ConnectionTimeoutSeconds = -1
 	bad.NoiseReduction = "extreme"
 	bad.COMPort = "  "
-	bad.USBIDs = []string{"303A:1001", "nonsense", "12345:1", "ABCD:*"}
+	bad.USBIDs = []string{"303A:1001", "nonsense", "123456789:1", "ABCD:*"}
 	bad.SliderMapping = map[string][]string{"0": {"ok", " "}, "x": {"a"}, "300": {"a"}, "-1": {"a"}, "2": {strings.Repeat("a", 201)}, "3": {"bad\nname"}}
 
 	resp, body := env.do("PUT", "/api/settings", reqOpts{body: map[string]interface{}{"settings": bad, "base_revision": cur.Revision}})

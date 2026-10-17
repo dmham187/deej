@@ -83,6 +83,7 @@ const (
 	CodeCOMPortEmpty         = "com_port_empty"
 	CodeCOMPortInvalid       = "com_port_invalid"
 	CodeSliderIndexInvalid   = "slider_index_invalid"
+	CodeSliderIndexDuplicate = "slider_index_duplicate"
 	CodeTargetEmpty          = "target_empty"
 	CodeTargetInvalid        = "target_invalid"
 	CodeTargetTooLong        = "target_too_long"
@@ -108,14 +109,15 @@ const (
 func AllErrorCodes() []string {
 	return []string{
 		CodeBaudRateInvalid, CodeReconnectInvalid, CodeTimeoutInvalid, CodeNoiseInvalid, CodeUSBIDInvalid,
-		CodeCOMPortEmpty, CodeCOMPortInvalid, CodeSliderIndexInvalid, CodeTargetEmpty, CodeTargetInvalid,
+		CodeCOMPortEmpty, CodeCOMPortInvalid, CodeSliderIndexInvalid, CodeSliderIndexDuplicate, CodeTargetEmpty, CodeTargetInvalid,
 		CodeTargetTooLong, CodeValidationFailed, CodeConfigChanged, CodeConfigUnreadable, CodeWriteFailed,
 		CodeBadRequest, CodeNotConnected, CodeBusy, CodeInternal, CodeBadHost, CodeBadToken, CodeBadOrigin,
 		CodeNotFound, CodeMethodNotAllowed, CodeCalibrationNA, CodeAutostartFailed, CodeUnsupportedMediaType,
 	}
 }
 
-var usbIDPattern = regexp.MustCompile(`^[0-9A-Fa-f]{1,4}:([0-9A-Fa-f]{1,4}|\*)$`)
+// up to 8 hex digits, like the parser in pkg/deej/serial_discovery.go, so the page never refuses what deej accepts
+var usbIDPattern = regexp.MustCompile(`^[0-9A-Fa-f]{1,8}:([0-9A-Fa-f]{1,8}|\*)$`)
 
 var noiseLevels = []string{"low", "default", "high"}
 
@@ -184,6 +186,8 @@ func (s Settings) Validate() (Settings, []FieldError) {
 	}
 
 	// slider mapping
+	seen := map[int]bool{}
+
 	for key, targets := range s.SliderMapping {
 		index, err := strconv.Atoi(strings.TrimSpace(key))
 		field := keySliderMapping + "." + key
@@ -197,6 +201,17 @@ func (s Settings) Validate() (Settings, []FieldError) {
 		}
 
 		field = keySliderMapping + "." + strconv.Itoa(index)
+
+		// "1" and "01" are the same slider, and map order would decide which of them wins
+		if seen[index] {
+			problems = append(problems, FieldError{Field: field, Code: CodeSliderIndexDuplicate,
+				Message: fmt.Sprintf("Slider %d is listed more than once.", index),
+				Params:  map[string]interface{}{"index": index}})
+
+			continue
+		}
+
+		seen[index] = true
 		cleaned := []string{}
 
 		for _, target := range targets {

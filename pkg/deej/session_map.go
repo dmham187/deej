@@ -21,8 +21,25 @@ type sessionMap struct {
 
 	sessionFinder SessionFinder
 
+	// guards lastSessionRefresh and unmappedSessions: the tray, the slider path and the settings page all
+	// refresh or read the session map from different goroutines
+	refreshLock        sync.Mutex
 	lastSessionRefresh time.Time
 	unmappedSessions   []Session
+}
+
+func (m *sessionMap) lastRefreshedAt() time.Time {
+	m.refreshLock.Lock()
+	defer m.refreshLock.Unlock()
+
+	return m.lastSessionRefresh
+}
+
+func (m *sessionMap) unmappedSnapshot() []Session {
+	m.refreshLock.Lock()
+	defer m.refreshLock.Unlock()
+
+	return append([]Session{}, m.unmappedSessions...)
 }
 
 const (
@@ -99,8 +116,10 @@ func (m *sessionMap) release() error {
 func (m *sessionMap) getAndAddSessions() error {
 
 	// mark that we're refreshing before anything else
+	m.refreshLock.Lock()
 	m.lastSessionRefresh = time.Now()
 	m.unmappedSessions = nil
+	m.refreshLock.Unlock()
 
 	sessions, err := m.sessionFinder.GetAllSessions()
 	if err != nil {
@@ -113,7 +132,9 @@ func (m *sessionMap) getAndAddSessions() error {
 
 		if !m.sessionMapped(session) {
 			m.logger.Debugw("Tracking unmapped session", "session", session)
+			m.refreshLock.Lock()
 			m.unmappedSessions = append(m.unmappedSessions, session)
+			m.refreshLock.Unlock()
 		}
 	}
 
@@ -153,7 +174,7 @@ func (m *sessionMap) setupOnSliderMove() {
 func (m *sessionMap) refreshSessions(force bool) {
 
 	// make sure enough time passed since the last refresh, unless force is true in which case always clear
-	if !force && m.lastSessionRefresh.Add(minTimeBetweenSessionRefreshes).After(time.Now()) {
+	if !force && m.lastRefreshedAt().Add(minTimeBetweenSessionRefreshes).After(time.Now()) {
 		return
 	}
 
@@ -209,7 +230,7 @@ func (m *sessionMap) sessionMapped(session Session) bool {
 func (m *sessionMap) handleSliderMoveEvent(event SliderMoveEvent) {
 
 	// first of all, ensure our session map isn't moldy
-	if m.lastSessionRefresh.Add(maxTimeBetweenSessionRefreshes).Before(time.Now()) {
+	if m.lastRefreshedAt().Add(maxTimeBetweenSessionRefreshes).Before(time.Now()) {
 		m.logger.Debug("Stale session map detected on slider move, refreshing")
 		m.refreshSessions(true)
 	}
@@ -312,8 +333,10 @@ func (m *sessionMap) applyTargetTransform(specialTargetName string) []string {
 
 	// get currently unmapped sessions
 	case specialTargetAllUnmapped:
-		targetKeys := make([]string, len(m.unmappedSessions))
-		for sessionIdx, session := range m.unmappedSessions {
+		unmapped := m.unmappedSnapshot()
+
+		targetKeys := make([]string, len(unmapped))
+		for sessionIdx, session := range unmapped {
 			targetKeys[sessionIdx] = session.Key()
 		}
 
