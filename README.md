@@ -1,212 +1,194 @@
-# deej
+# deej (fork)
 
-deej is an **open-source hardware volume mixer** for Windows and Linux PCs. It lets you use real-life sliders (like a DJ!) to **seamlessly control the volumes of different apps** (such as your music player, the game you're playing and your voice chat session) without having to stop what you're doing.
+deej is an **open-source hardware volume mixer** for Windows and Linux PCs. Real sliders control the volume of different apps (your music player, the game, your voice chat) without leaving what you are doing.
 
-**Join the [deej Discord server](https://discord.gg/nf88NJu) if you need help or have any questions!**
+This is a fork of [omriharel/deej](https://github.com/omriharel/deej) (MIT license, based on upstream version 0.9.10). It keeps the original serial protocol and `config.yaml` format, so original Arduino sketches and configs keep working. It adds:
 
-[![Discord](https://img.shields.io/discord/702940502038937667?logo=discord)](https://discord.gg/nf88NJu)
+- **Automatic port detection** (`com_port: auto`): deej finds the controller by its USB IDs and by checking that it really speaks the deej protocol
+- **Automatic reconnect**: unplug the controller, let the PC sleep, or start deej before plugging in. deej keeps trying and picks up where it left off
+- **Settings page** in your browser (tray: *Settings...*) that edits `config.yaml` and keeps your comments
+- **Slider calibration** (tray: *Calibrate sliders...*) with three positions: 100 %, 50 %, 0 %
+- **Start with Windows** switch in the tray menu
+- **ESP32-C3 firmware** that sends on change plus a heartbeat, reports its version and restart reason, and flags faulty sliders
+- A **log file** for every build (`logs\deej-latest-run.log`), and `config.yaml` is found next to the executable, whatever the working directory
 
-> **_New:_** [work-in-progress deej FAQ](./docs/faq/faq.md)!
+> The fork is developed and tested on Windows with an ESP32-C3 Super Mini and 5 sliders. The Linux code paths exist but have not been run on a real Linux system in this fork.
 
-deej consists of a [lightweight desktop client](#features) written in Go, and an Arduino-based hardware setup that's simple and cheap to build. [**Check out some versions built by members of our community!**](./community.md)
+Design decisions are written down as [Architecture Decision Records](./docs/adr/README.md) (in German).
 
-**[Download the latest release](https://github.com/omriharel/deej/releases/latest) | [Video demonstration](https://youtu.be/VoByJ4USMr8) | [Build video by Tech Always](https://youtu.be/x2yXbFiiAeI)**
+## Contents
 
-![deej](assets/build-3d-annotated.png)
+- [Quick start](#quick-start)
+- [Hardware](#hardware)
+- [Firmware](#firmware)
+- [Running deej](#running-deej)
+- [Configuration](#configuration)
+- [Calibration](#calibration)
+- [Troubleshooting](#troubleshooting)
+- [Serial protocol](#serial-protocol)
+- [Building from source](#building-from-source)
+- [License and credits](#license-and-credits)
 
-> _**Psst!** [No 3D printer? No problem!](./assets/build-shoebox.jpg)_ You can build deej on some cardboard, a shoebox or even a breadboard :)
+## Quick start
 
-## Table of contents
+1. Build the hardware ([below](#hardware)) and flash the [firmware](#firmware)
+2. Put `deej.exe` and `config.yaml` in one folder and start `deej.exe`
+3. Right-click the tray icon, choose **Settings...** and map your sliders to apps
+4. Choose **Calibrate sliders...** once and follow the notifications
 
-- [Features](#features)
-- [How it works](#how-it-works)
-  - [Hardware](#hardware)
-    - [Schematic](#schematic)
-  - [Software](#software)
-- [Slider mapping (configuration)](#slider-mapping-configuration)
-- [Build your own!](#build-your-own)
-  - [FAQ](#faq)
-  - [Build video](#build-video)
-  - [Bill of Materials](#bill-of-materials)
-  - [Thingiverse collection](#thingiverse-collection)
-  - [Build procedure](#build-procedure)
-- [How to run](#how-to-run)
-  - [Requirements](#requirements)
-  - [Download and installation](#download-and-installation)
-  - [Building from source](#building-from-source)
-- [Community](#community)
-- [License](#license)
+## Hardware
 
-## Features
+- A microcontroller with a USB serial connection: the ESP32-C3 Super Mini is what this fork is developed with, Arduino Nano/Uno boards work as well
+- One potentiometer (slider) per channel. Outer pins to **3.3 V** and **GND**, the middle pin (wiper) to an analog pin
+- On the ESP32-C3 use `A0`..`A4` (GPIO0..GPIO4). They are all on ADC1, which keeps working if you later use Wi-Fi
 
-deej is written in Go and [distributed](https://github.com/omriharel/deej/releases/latest) as a portable (no installer needed) executable.
+> **Important:** ESP32 pins are **not 5 V tolerant**. Power the sliders from 3.3 V. The upstream [schematic](./assets/schematic.png) shows the wiring principle for an Arduino, which uses 5 V.
 
-- Bind apps to different sliders
-  - Bind multiple apps per slider (i.e. one slider for all your games)
-  - Bind the master channel
-  - Bind "system sounds" (on Windows)
-  - Bind specific audio devices by name (on Windows)
-  - Bind currently active app (on Windows)
-  - Bind all other unassigned apps
-- Control your microphone's input level
-- Lightweight desktop client, consuming around 10MB of memory
-- Runs from your system tray
-- Helpful notifications to let you know if something isn't working
+A small capacitor (about 100 nF) between 3V3 and GND near the sliders often calms noisy readings better than any software.
 
-> **Looking for the older Python version?** It's no longer maintained, but you can always find it in the [`legacy-python` branch](https://github.com/omriharel/deej/tree/legacy-python).
+## Firmware
 
-## How it works
+The ESP32-C3 firmware is in [`arduino/deej-esp32c3`](./arduino/deej-esp32c3/deej-esp32c3.ino).
 
-### Hardware
+1. In the Arduino IDE install the **esp32 by Espressif Systems** board package (tested with 3.3.11)
+2. Choose the board **Nologo ESP32C3 Super Mini** and set **USB CDC On Boot: Enabled**
+3. Set `NUM_SLIDERS` and `analogInputs` at the top of the sketch to your slider count and pins
+4. Upload. Close deej first, it holds the serial port
 
-- The sliders are connected to 5 (or as many as you like) analog pins on an Arduino Nano/Uno board. They're powered from the board's 5V output (see schematic)
-- The board connects via a USB cable to the PC
+With `arduino-cli` the board is `esp32:esp32:nologo_esp32c3_super_mini`.
 
-#### Schematic
+What the firmware does:
 
-![Hardware schematic](assets/schematic.png)
+- Sends the slider values when one moved, and at least once per second as a heartbeat
+- Averages 8 calibrated ADC reads per slider, which is more linear than the raw ADC
+- Reports `fw=<version> sliders=<n> reset=<reason>` when the PC opens the port
+- Holds the last good value of a slider that reads erratically and reports it (`!err|slider_fault|<index>`)
+- Restarts itself if its main loop hangs (watchdog)
 
-### Software
+The original Arduino sketches in [`arduino`](./arduino) still work: deej does not need the heartbeat, but then set `connection_timeout_seconds: 0` if your sketch only sends on change.
 
-- The code running on the Arduino board is a [C program](./arduino/deej-5-sliders-vanilla/deej-5-sliders-vanilla.ino) constantly writing current slider values over its serial interface
-- The PC runs a lightweight [Go client](./pkg/deej/cmd/main.go) in the background. This client reads the serial stream and adjusts app volumes according to the given configuration file
+> If you change the firmware's scaling, calibrate again: the calibration stores the raw values it saw.
 
-## Slider mapping (configuration)
+## Running deej
 
-deej uses a simple YAML-formatted configuration file named [`config.yaml`](./config.yaml), placed alongside the deej executable.
+1. Download the release zip, or [build from source](#building-from-source)
+2. Keep `deej.exe` and `config.yaml` in the **same folder**. deej looks for `config.yaml` next to the executable (or where `--config <path>` points)
+3. Start `deej.exe`. It runs in the system tray
 
-The config file determines which applications (and devices) are mapped to which sliders, and which parameters to use for the connection to the Arduino board, as well as other user preferences.
+Command-line options: `--config <path>`, `--verbose` / `-v` (log every serial line).
 
-**This file auto-reloads when its contents are changed, so you can change application mappings on-the-fly without restarting deej.**
+### Tray menu
 
-It looks like this:
+| Entry | What it does |
+|-------|--------------|
+| Controller: ... | Connection status (connected, connecting, not connected) |
+| Settings... | Opens the settings page in your browser |
+| Edit configuration | Opens `config.yaml` in Notepad |
+| Start with Windows | Switches autostart on or off. It shows the real state from the system |
+| Calibrate sliders... | Guided three-position calibration |
+| Reset slider calibration | Removes the calibration (kept as `calibration.yaml.bak`) |
+| Re-scan audio sessions | Refreshes the app list if something is stuck |
+| Quit | Stops deej |
+
+### Settings page
+
+*Settings...* starts a small web server on `127.0.0.1` (random port, secret token) and opens it in your browser. It shows live slider bars and the connection state, and edits mappings, port, noise reduction, autostart and calibration. Saving changes only the lines you changed in `config.yaml`, keeps comments, and writes `config.yaml.bak` the first time. The server stops after 10 minutes without use.
+
+### Autostart
+
+Windows: the tray switch writes the `deej` value under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` (it also appears in Task Manager under Startup apps). If you move the folder, start deej once by hand and it repairs the entry. Linux: `~/.config/autostart/deej.desktop`.
+
+## Configuration
+
+`config.yaml` is plain YAML and reloads while deej runs. A commented sample is in [`config.yaml.example`](./config.yaml.example). `config.yaml` itself is git-ignored, so your settings never end up in a commit.
 
 ```yaml
 slider_mapping:
   0: master
   1: chrome.exe
   2: spotify.exe
-  3:
-    - pathofexile_x64.exe
-    - rocketleague.exe
-  4: discord.exe
+  3: discord.exe
+  4: deej.unmapped
 
-# set this to true if you want the controls inverted (i.e. top is 0%, bottom is 100%)
 invert_sliders: false
-
-# settings for connecting to the arduino board
-com_port: COM4
+com_port: auto
 baud_rate: 9600
-
-# adjust the amount of signal noise reduction depending on your hardware quality
-# supported values are "low" (excellent hardware), "default" (regular hardware) or "high" (bad, noisy hardware)
 noise_reduction: default
 ```
 
-- `master` is a special option to control the master volume of the system _(uses the default playback device)_
-- `mic` is a special option to control your microphone's input level _(uses the default recording device)_
-- `deej.unmapped` is a special option to control all apps that aren't bound to any slider ("everything else")
-- On Windows, `deej.current` is a special option to control whichever app is currently in focus
-- On Windows, you can specify a device's full name, i.e. `Speakers (Realtek High Definition Audio)`, to bind that device's level to a slider. This doesn't conflict with the default `master` and `mic` options, and works for both input and output devices.
-  - Be sure to use the full device name, as seen in the menu that comes up when left-clicking the speaker icon in the tray menu
-- `system` is a special option on Windows to control the "System sounds" volume in the Windows mixer
-- All names are case-**in**sensitive, meaning both `chrome.exe` and `CHROME.exe` will work
-- You can create groups of process names (using a list) to either:
-    - control more than one app with a single slider
-    - choose whichever process in the group that's currently running (i.e. to have one slider control any game you're playing)
+| Key | Meaning | Default |
+|-----|---------|---------|
+| `slider_mapping` | Slider number (counted from 0) to one target or a list of targets | none |
+| `invert_sliders` | Top of the slider is 0 % | `false` |
+| `com_port` | `auto`, or a fixed port like `COM4` or `/dev/ttyACM0` | `auto` |
+| `baud_rate` | Only matters for UART boards. A native USB board such as the ESP32-C3 ignores it | `9600` |
+| `noise_reduction` | `low`, `default` or `high` | `default` |
+| `reconnect_max_interval_seconds` | Longest pause between reconnect attempts | `10` |
+| `connection_timeout_seconds` | Renew the connection if the controller sends nothing for this long. `0` turns it off | `5` |
+| `usb_ids` | USB `VID:PID` list for auto detection (`*` accepts any product). Without it deej uses a built-in list: Espressif, CP210x, CH340, FTDI, Arduino | built-in |
 
-## Build your own!
+Special targets: `master`, `mic`, `deej.unmapped` (all apps not bound to a slider). Windows only: `system` (system sounds), `deej.current` (active window), or a device's full name such as `Speakers (Realtek High Definition Audio)`.
 
-Building deej is very simple. You only need a few relatively cheap parts - it's an excellent starter project (and my first Arduino project, personally). Remember that if you need any help or have a question that's not answered here, you can always [join the deej Discord server](https://discord.gg/nf88NJu).
+### Files deej writes
 
-Build deej for yourself, or as an awesome gift for your gaming buddies!
+| File | Purpose |
+|------|---------|
+| `logs\deej-latest-run.log` | Log of the latest run (next to the executable) |
+| `calibration.yaml` | Slider calibration, next to `config.yaml` |
+| `config.yaml.bak` | Copy of your config before the settings page first changed it |
 
-### FAQ
+## Calibration
 
-I've started a highly focused effort of writing a proper FAQ page for deej, covering many basic and advanced topics.
+Sliders are rarely perfect: the ESP32 ADC does not reach exactly 0 and 1023, and the middle position is seldom 50 %. The calibration records the raw value at 100 %, 50 % and 0 % for every slider and maps readings between those points linearly.
 
-It is still _very much a work-in-progress_, but I'm happy to [share it in its current state](./docs/faq/faq.md) in hopes that it at least covers some questions you might have.
+1. Tray: **Calibrate sliders...** (or the button on the settings page). The controller must be connected
+2. When the notification says so, move **all** sliders to 100 %, hold still for about a second, then to 50 %, then to 0 %
+3. deej saves `calibration.yaml`. App volumes do not change while you calibrate
 
-FAQ feedback in our [community Discord](https://discord.gg/nf88NJu) is strongly encouraged :)
+You can edit `calibration.yaml` by hand. It reloads automatically. A broken slider blocks saving all of them, so unplug or fix it first.
 
-### Build video
+## Troubleshooting
 
-In case you prefer watching to reading, Charles from the [**Tech Always**](https://www.youtube.com/c/TechAlways) YouTube channel has made [**a fantastic video**](https://youtu.be/x2yXbFiiAeI) that covers the basics of building deej for yourself, including parts, costs, assembly and software. I highly recommend checking it out!
+- **`deej.exe` does not start or crashes:** read `logs\deej-latest-run.log`. `deej-debug.exe` is the same build with a console window
+- **"Can't find configuration":** put `config.yaml` next to `deej.exe`, or start with `--config <path>`
+- **"Can't find your controller":** check the cable, close the Arduino serial monitor and other programs that hold the port. deej keeps trying and connects as soon as the controller appears
+- **Auto detection finds the wrong device:** set `com_port: COM4` or restrict `usb_ids`
+- **Volume jumps or flickers:** raise `noise_reduction`, add a capacitor, and calibrate again
+- **A slider is reported as faulty:** check its wiring. deej keeps its last good value until it calms down
+- **The settings page says the server is gone:** it stopped after 10 minutes idle. Click **Settings...** again
 
-### Bill of Materials
+## Serial protocol
 
-- An Arduino Nano, Pro Micro or Uno board
-  - I officially recommend using a Nano or a Pro Micro for their smaller form-factor, friendlier USB connectors and more analog pins. Plus they're cheaper
-  - You can also use any other development board that has a Serial over USB interface
-- A few slider potentiometers, up to your number of free analog pins (the cheaper ones cost around 1-2 USD each, and come with a standard 10K Ohm variable resistor. These _should_ work just fine for this project)
-  - **Important:** make sure to get **linear** sliders, not logarithmic ones! Check the product description
-  - You can also use circular knobs if you like
-- Some wires
-- Any kind of box to hold everything together. **You don't need a 3D printer for this project!** It works fantastically with just a piece of cardboard or a shoebox. That being said, if you do have one, read on...
+Text lines terminated by CRLF, at 9600 baud for UART boards:
 
-### Thingiverse collection
+```
+512|0|1023|300|771        slider values 0..1023 (the original deej protocol)
+!info|boot|fw=0.2.0 ...    status from the firmware (ignored by the original client)
+!err|slider_fault|3        problem report, counted from slider 0
+```
 
-With many different 3D-printed designs being added to our [community showcase](./community.md), it felt right to gather all of them in a Thingiverse collection for you to browse. If you have access to a 3D printer, feel free to use one of the designs in your build.
+The details are in [ADR-0006](./docs/adr/0006-firmware-protokoll-esp32.md) and [ADR-0010](./docs/adr/0010-firmware-diagnose.md).
 
-**[Visit our community-created design collection on Thingiverse!](https://thingiverse.com/omriharel/collections/deej)**
+## Building from source
 
-> You can also [submit your own](https://discord.gg/nf88NJu) design to be added to the collection. Regardless, if you do upload your design to Thingiverse, _please add a `deej` tag to it so that others can find it more easily_.
+You need Go 1.16 or newer. The module has `go 1.16` in `go.mod`.
 
+```bash
+go build ./...
+go test -race ./pkg/...
+```
 
-### Build procedure
+Windows build scripts are in [`pkg/deej/scripts`](./pkg/deej/scripts):
 
-- Connect everything according to the [schematic](#schematic)
-- Test with a multimeter to be sure your sliders are hooked up correctly
-- Flash the Arduino chip with the sketch in [`arduino\deej-5-sliders-vanilla`](./arduino/deej-5-sliders-vanilla/deej-5-sliders-vanilla.ino)
-  - _Important:_ If you have more or less than 5 sliders, you must edit the sketch to match what you have
-- After flashing, check the serial monitor. You should see a constant stream of values separated by a pipe (`|`) character, e.g. `0|240|1023|0|483`
-  - When you move a slider, its corresponding value should move between 0 and 1023
-- Congratulations, you're now ready to run the deej executable!
+- `build-dev.bat` builds `deej-dev.exe` (console window, debug log)
+- `build-release.bat` builds `deej-release.exe` (no console, info log)
 
-## How to run
+The version shown in the log comes from `git describe`, so tag the commit first (for example `git tag -a v0.10.1 -m "..."`).
 
-### Requirements
+Linux needs `libgtk-3-dev` and `libappindicator3-dev` for the tray. The Linux code has not been run in this fork.
 
-#### Windows
+Layout: `pkg/deej` is the client, `pkg/deej/gui` the settings page (embedded files in `web/`), `arduino/` the sketches, `docs/adr` the design decisions.
 
-- Windows. That's it
+## License and credits
 
-#### Linux
-
-- Install `libgtk-3-dev`, `libappindicator3-dev` and `libwebkit2gtk-4.0-dev` for system tray support. Pre-built Linux binaries aren't currently released, so you'll need to [build from source](#building-from-source). If there's demand for pre-built binaries, please [let me know](https://discord.gg/nf88NJu)!
-
-### Download and installation
-
-- Head over to the [releases page](https://github.com/omriharel/deej/releases) and download the [latest version](https://github.com/omriharel/deej/releases/latest)'s executable and configuration file (`deej.exe` and `config.yaml`)
-- Place them in the same directory anywhere on your machine
-- (Optional, on Windows) Create a shortcut to `deej.exe` and copy it to `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup` to have deej run on boot
-
-### Building from source
-
-If you'd rather not download a compiled executable, or want to extend deej or modify it to your needs, feel free to clone the repository and build it yourself. All you need is a Go 1.14 (or above) environment on your machine. If you go this route, make sure to check out the [developer scripts](./pkg/deej/scripts).
-
-Like other Go packages, you can also use the `go get` tool: `go get -u github.com/omriharel/deej`. Please note that the package code now resides in the `pkg/deej` directory, and needs to be imported from there if used inside another project.
-
-If you need any help with this, please [join our Discord server](https://discord.gg/nf88NJu).
-
-## Community
-
-[![Discord](https://img.shields.io/discord/702940502038937667?logo=discord)](https://discord.gg/nf88NJu)
-
-deej is a relatively new project, but a vibrant and awesome community is rapidly growing around it. Come hang out with us in the [deej Discord server](https://discord.gg/nf88NJu), or check out a whole bunch of cool and creative builds made by our members in the [community showcase](./community.md).
-
-The server is also a great place to ask questions, suggest features or report bugs (but of course, feel free to use GitHub if you prefer).
-
-### Donations
-
-If you love deej and want to show your support for this project, you can do so using the link below. Please don't feel obligated to donate - building the project and telling your friends about it goes a very long way! Thank you very much.
-
-[![ko-fi](https://www.ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/omriharel)
-
-### Contributing
-
-Please see [`docs/CONTRIBUTING.md`](./docs/CONTRIBUTING.md).
-
-## License
-
-deej is released under the [MIT license](./LICENSE).
+MIT, see [LICENSE](./LICENSE). deej was created by [Omri Harel](https://github.com/omriharel/deej); the copyright notice of the original author stays in the license file. The upstream [contributing note](./docs/CONTRIBUTING.md) explains why this fork exists: pull requests to upstream are not generally accepted, forks are welcome.
