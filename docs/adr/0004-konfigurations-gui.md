@@ -134,12 +134,22 @@ später ein WebView-Fenster (D) ohne API-Änderung möglich bleibt.
   Texte der Tray-Menüs und Benachrichtigungen sollen später denselben Katalog
   nutzen.
 
+## Ergänzung 2026-10-17: Weitere Antworten des Nutzers
+
+- **Firmware:** Die GUI soll auch Firmware-Einstellungen abdecken (z. B.
+  Slider-Anzahl, Pins). Das ist ein eigenes Vorhaben und wird in
+  [ADR-0012](0012-firmware-konfiguration-ueber-gui.md) entworfen.
+- **Config schreiben:** Neuschreiben mit Standardkommentaren würde genügen. Die
+  Umsetzung (ADR-0009) erhält Kommentare, Reihenfolge und Zeilenenden ohnehin und
+  übertrifft das damit. Weiterer Aufwand für Randfälle ist nicht nötig. Sollte
+  sich eine Datei nicht sicher ändern lassen, wäre ein Neuschreiben mit den
+  Standardkommentaren aus `config.yaml.example` (nach Sicherungskopie) die
+  akzeptierte Rückfalllösung. Sie ist bisher nicht umgesetzt: In solchen Fällen
+  lehnt die Seite das Speichern mit einer Fehlermeldung ab.
+
 ## Offene Fragen
 
-- Soll die GUI auch die Firmware-Seite abdecken (z. B. Slider-Anzahl, Pins)
-  oder nur den PC-Client?
-- Kommentarerhaltendes Schreiben der Config: Aufwand akzeptabel, oder reicht
-  Neuschreiben mit Standardkommentaren?
+Keine.
 
 ## Akzeptanzkriterien
 
