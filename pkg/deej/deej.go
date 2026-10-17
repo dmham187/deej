@@ -25,6 +25,9 @@ type Deej struct {
 	serial   *SerialIO
 	sessions *sessionMap
 
+	// slider calibration (ADR-0007)
+	calibration *calibrationManager
+
 	stopChannel chan bool
 	version     string
 	verbose     bool
@@ -61,6 +64,8 @@ func NewDeej(logger *zap.SugaredLogger, verbose bool) (*Deej, error) {
 	}
 
 	d.serial = serial
+	d.calibration = newCalibrationManager(logger, notifier, calibrationFilepath, serial,
+		func() bool { return config.InvertSliders })
 
 	sessionFinder, err := newSessionFinder(logger)
 	if err != nil {
@@ -140,6 +145,9 @@ func (d *Deej) run() {
 	// watch the config file for changes
 	go d.config.WatchConfigFileChanges()
 
+	// load the slider calibration before any values come in, and watch it for changes
+	d.calibration.start()
+
 	// start the serial supervisor - it connects (and keeps reconnecting) in the background,
 	// so a missing or busy controller no longer stops deej
 	if err := d.serial.Start(); err != nil {
@@ -168,6 +176,7 @@ func (d *Deej) stop() error {
 	d.logger.Info("Stopping")
 
 	d.config.StopWatchingConfigFile()
+	d.calibration.stop()
 	d.serial.Stop()
 
 	// release the session map

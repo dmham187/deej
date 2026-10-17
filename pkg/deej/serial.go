@@ -95,6 +95,10 @@ type SerialIO struct {
 	// set from other goroutines to make the next line re-emit all sliders
 	resyncRequested int32
 
+	// calibration support (see calibration_serial.go): raw value subscribers and the move event suspension
+	raw           rawFeed
+	moveSuspended int32
+
 	currentSliderPercentValues []float32
 
 	sliderMoveConsumers []chan SliderMoveEvent
@@ -616,6 +620,15 @@ func (sio *SerialIO) handleLine(logger *zap.SugaredLogger, line string) {
 		}
 	}
 
+	// the calibration wizard wants the raw values, but only collect them while it listens
+	var rawValues []int
+	if sio.raw.active() {
+		rawValues = make([]int, 0, numSliders)
+	}
+
+	suspended := sio.moveEventsSuspended()
+	calibration := sio.deej.calibration.current()
+
 	// for each slider:
 	moveEvents := []SliderMoveEvent{}
 	for sliderIdx, stringValue := range splitLine {
@@ -630,8 +643,18 @@ func (sio *SerialIO) handleLine(logger *zap.SugaredLogger, line string) {
 			return
 		}
 
+		if rawValues != nil {
+			rawValues = append(rawValues, number)
+		}
+
+		// while calibrating, sliders must not change any volumes
+		if suspended {
+			continue
+		}
+
 		// map the value from raw to a "dirty" float between 0 and 1 (e.g. 0.15451...)
-		dirtyFloat := float32(number) / 1023.0
+		// this is a plain linear mapping unless the slider has been calibrated (ADR-0007)
+		dirtyFloat := calibration.Scalar(sliderIdx, number)
 
 		// normalize it to an actual volume scalar between 0.0 and 1.0 with 2 points of precision
 		normalizedScalar := util.NormalizeScalar(dirtyFloat)
@@ -656,6 +679,10 @@ func (sio *SerialIO) handleLine(logger *zap.SugaredLogger, line string) {
 				logger.Debugw("Slider moved", "event", moveEvents[len(moveEvents)-1])
 			}
 		}
+	}
+
+	if rawValues != nil {
+		sio.publishRaw(rawValues)
 	}
 
 	// deliver move events if there are any, towards all potential consumers
