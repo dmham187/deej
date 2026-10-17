@@ -72,7 +72,8 @@ Setzt eine Toolchain beim Nutzer voraus. Verworfen.
 - `?caps`: Die Firmware antwortet `!caps|<protokollversion>|fw=<version>|<einstellung>=<min>..<max>|...`
   und nennt die erlaubten Pins. Eine Firmware ohne diese Funktion antwortet nicht.
 - `!set|<name>|<wert>`: setzt einen Wert im RAM. Antwort `!ok|set|<name>` oder
-  `!err|set_invalid|<name>`.
+  `!err|set_invalid|<name>`. Die erste Fassung kennt nur `pins` (siehe unten),
+  z. B. `!set|pins|0,1,2,4`.
 - `!apply`: übernimmt alle gesetzten Werte auf einmal (misst ab dann mit den neuen
   Pins und der neuen Anzahl) und antwortet `!ok|apply`.
 - `!defaults`: stellt die eingebauten Standardwerte wieder her.
@@ -115,11 +116,28 @@ Liste der Einstellungen werden bei der Umsetzung festgelegt und hier ergänzt.
 - Ändert der Nutzer Pins oder Anzahl, weist die GUI darauf hin, dass die
   Kalibrierung neu aufgenommen werden sollte (ADR-0007), und bietet sie an.
 
+### Umfang der ersten Fassung (Entscheidung des Nutzers)
+
+Einstellbar sind **nur die Slider-Anzahl und die genutzten Pins**. Beides ist eine
+einzige Liste: die Pins in der Reihenfolge der Slider (der Eintrag an Stelle 0 ist
+Slider 0). Die Anzahl ergibt sich aus der Länge der Liste. Glättung, Schwellen,
+Heartbeat und die Fehlererkennung (ADR-0010) bleiben vorerst einkompilierte
+Konstanten. Das Flashen aus der GUI ist **nicht** vorgesehen.
+
+In `config.yaml`:
+
+```yaml
+controller:
+  pins: [0, 1, 2, 3, 4]    # GPIO-Nummern der Slider, Slider 0 zuerst
+```
+
+Fehlt der Abschnitt, gelten die Standardwerte der Firmware.
+
 ### GUI
 
-Neuer Abschnitt „Controller“ mit Version, Slider-Anzahl und Pins, Glättung,
-Schwellen und Heartbeat; erweiterte Fehlererkennungswerte unter „Advanced“.
-Speichern schreibt `config.yaml` und löst obigen Ablauf aus.
+Neuer Abschnitt „Controller“: Version der Firmware, Slider-Anzahl und je Slider ein
+Pin aus der Liste der erlaubten Pins (aus `?caps`). Speichern schreibt
+`config.yaml` und löst den Ablauf oben aus.
 
 ## Konsequenzen
 
@@ -140,14 +158,15 @@ Speichern schreibt `config.yaml` und löst obigen Ablauf aus.
 
 ## Offene Fragen
 
-- **Welche Einstellungen genau?** Vorschlag: Anzahl und Pins, Mittelung,
-  Änderungsschwelle, Heartbeat; Fehlererkennung nur erweitert. Was fehlt oder ist
-  überflüssig?
-- **Soll die GUI die Firmware auch flashen können (Option B)?** Das wäre eine
-  eigene ADR.
-- **Display:** Sobald entschieden ist, ob OLED oder größer, ist zu prüfen, ob das
-  Befehlsformat dafür reicht. Ein Display braucht seine Einstellungen eventuell
-  schon beim Start, bevor der PC da ist (dann Standardwerte oder A2 für diese).
+Beantwortet vom Nutzer:
+
+- **Einstellungen:** nur Slider-Anzahl und genutzte Pins.
+- **Flashen aus der GUI:** nicht nötig, Option B entfällt.
+- **Display:** kommt später; die Frage, ob dafür Einstellungen schon beim Start
+  ohne PC gelten müssen (dann Standardwerte oder A2), wird dann gestellt.
+
+Noch offen:
+
 - Wie lange wartet der Client auf `?caps` und auf `!ok|apply` (Vorschlag 1,5 s
   und 1 s)?
 - Wie wird mit zwei Quellen für die Slider-Anzahl umgegangen, wenn der Client
