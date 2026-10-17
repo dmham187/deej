@@ -1,6 +1,6 @@
 # ADR-0007: Slider-Kalibrierung
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Datum:** 2026-10-17
 - **Betrifft:** `pkg/deej/calibration*.go` (neu), `pkg/deej/serial.go`, `pkg/deej/tray.go`, `pkg/deej/deej.go`
 

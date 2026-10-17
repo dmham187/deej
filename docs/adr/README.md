@@ -14,7 +14,7 @@ Dieses Verzeichnis hält die Architekturentscheidungen dieses Forks von
 | [0004](0004-konfigurations-gui.md) | GUI für die Konfiguration | Proposed |
 | [0005](0005-autostart.md) | Autostart (wählbar) | Accepted |
 | [0006](0006-firmware-protokoll-esp32.md) | Firmware und Protokoll (ESP32-C3, Heartbeat) | Accepted |
-| [0007](0007-slider-kalibrierung.md) | Slider-Kalibrierung | Proposed |
+| [0007](0007-slider-kalibrierung.md) | Slider-Kalibrierung | Accepted |
 | [0008](0008-logging-in-datei.md) | Logging in Datei bei allen Build-Typen | Accepted |
 | [0010](0010-firmware-diagnose.md) | Firmware-Diagnose und genauere Messung | Proposed |
 
