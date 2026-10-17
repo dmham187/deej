@@ -17,6 +17,7 @@ Dieses Verzeichnis hält die Architekturentscheidungen dieses Forks von
 | [0007](0007-slider-kalibrierung.md) | Slider-Kalibrierung | Accepted |
 | [0008](0008-logging-in-datei.md) | Logging in Datei bei allen Build-Typen | Accepted |
 | [0010](0010-firmware-diagnose.md) | Firmware-Diagnose und genauere Messung | Proposed |
+| [0011](0011-stimmeffekt-mikrofon.md) | Stimmeffekt (Tonhöhe) für das Mikrofon | Proposed (zurückgestellt) |
 
 Neue ADRs: [0000-template.md](0000-template.md) kopieren, nächste freie Nummer
 vergeben, in diese Tabelle eintragen.
