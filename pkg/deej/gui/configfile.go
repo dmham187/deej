@@ -1,0 +1,643 @@
+package gui
+
+import (
+	"errors"
+	"fmt"
+	"sort"
+	"strconv"
+	"strings"
+
+	"gopkg.in/yaml.v3"
+)
+
+// Reading and patching config.yaml (ADR-0009, section 5).
+//
+// yaml.v3 re-encoding a node tree changes the layout (blank lines vanish, comment blocks get blank lines
+// between their lines), so the file is never re-encoded. The yaml.v3 node tree only tells us where each entry
+// lives; changes are spliced into the original lines. Everything the user didn't change stays byte for byte
+
+const newConfigHeader = "# deej configuration. Written by the settings page, hand-editing is fine.\n" +
+	"# Process names are case-insensitive. Slider indexes start at 0.\n"
+
+// entry is one key of a mapping, with the lines it occupies
+type entry struct {
+	name string
+	key  *yaml.Node
+	val  *yaml.Node
+
+	// 1-based, inclusive. Trailing blank and comment lines belong to the next entry, not to this one
+	start, end int
+}
+
+// configDoc is a parsed config.yaml
+type configDoc struct {
+	lines       []string
+	eol         string
+	trailingEOL bool
+	bom         bool
+
+	// the entries of the top-level mapping (none for an empty file)
+	top []entry
+}
+
+var errNotAMapping = errors.New("the top level of the file is not a key: value mapping")
+
+func parseConfigDoc(data []byte) (*configDoc, error) {
+	text := string(data)
+
+	d := &configDoc{eol: "\n"}
+
+	if strings.HasPrefix(text, "\xef\xbb\xbf") {
+		d.bom = true
+		text = strings.TrimPrefix(text, "\xef\xbb\xbf")
+	}
+
+	if strings.Contains(text, "\r\n") {
+		d.eol = "\r\n"
+	}
+
+	d.trailingEOL = strings.HasSuffix(text, "\n")
+
+	body := strings.TrimSuffix(text, "\n")
+	if body != "" || d.trailingEOL {
+		d.lines = strings.Split(body, "\n")
+		for i, line := range d.lines {
+			d.lines[i] = strings.TrimSuffix(line, "\r")
+		}
+	}
+
+	if d.trailingEOL && body == "" {
+		d.lines = []string{""}
+	}
+
+	var doc yaml.Node
+	if err := yaml.Unmarshal([]byte(text), &doc); err != nil {
+		return nil, err
+	}
+
+	if doc.Kind == 0 || len(doc.Content) == 0 {
+		return d, nil
+	}
+
+	root := doc.Content[0]
+
+	if root.Kind == yaml.ScalarNode && root.Tag == "!!null" {
+		return d, nil
+	}
+
+	if root.Kind != yaml.MappingNode {
+		return nil, errNotAMapping
+	}
+
+	d.top = computeEntries(root, d.lines, len(d.lines))
+
+	return d, nil
+}
+
+// computeEntries finds the line range of every entry of a block mapping. limit is the last line the mapping
+// may use (the end of the file, or the end of the entry that contains the mapping)
+func computeEntries(m *yaml.Node, lines []string, limit int) []entry {
+	entries := make([]entry, 0, len(m.Content)/2)
+
+	for i := 0; i+1 < len(m.Content); i += 2 {
+		entries = append(entries, entry{
+			name:  strings.ToLower(m.Content[i].Value),
+			key:   m.Content[i],
+			val:   m.Content[i+1],
+			start: m.Content[i].Line,
+		})
+	}
+
+	for i := range entries {
+		end := limit
+		if i+1 < len(entries) {
+			end = entries[i+1].start - 1
+		}
+
+		// blank lines and comments in front of the next entry are its business
+		if end > len(lines) {
+			end = len(lines)
+		}
+
+		for end > entries[i].start && isBlankOrComment(lines[end-1]) {
+			end--
+		}
+
+		entries[i].end = end
+	}
+
+	return entries
+}
+
+func isBlankOrComment(line string) bool {
+	trimmed := strings.TrimSpace(line)
+	return trimmed == "" || strings.HasPrefix(trimmed, "#")
+}
+
+func findEntry(entries []entry, name string) (entry, bool) {
+	for _, e := range entries {
+		if e.name == name {
+			return e, true
+		}
+	}
+
+	return entry{}, false
+}
+
+// settings reads the values deej would use, with defaults for what's missing or invalid. It follows how
+// pkg/deej/config.go (viper) reads the file, including its quirk of splitting a scalar slider target at spaces
+func (d *configDoc) settings() Settings {
+	s := DefaultSettings()
+	s.SliderMapping = map[string][]string{}
+
+	for _, e := range d.top {
+		switch e.name {
+		case keySliderMapping:
+			s.SliderMapping = mappingFromNode(e.val)
+
+		case keyInvert:
+			if v, err := strconv.ParseBool(e.val.Value); err == nil {
+				s.InvertSliders = v
+			}
+
+		case keyCOMPort:
+			if v := strings.TrimSpace(e.val.Value); v != "" {
+				s.COMPort = v
+			}
+
+		case keyBaudRate:
+			if v, err := strconv.Atoi(strings.TrimSpace(e.val.Value)); err == nil && v > 0 {
+				s.BaudRate = v
+			}
+
+		case keyNoise:
+			level := strings.ToLower(strings.TrimSpace(e.val.Value))
+			if containsString(noiseLevels, level) {
+				s.NoiseReduction = level
+			}
+
+		case keyUSBIDs:
+			s.USBIDs = stringsFromNode(e.val)
+
+		case keyReconnect:
+			if v, err := strconv.Atoi(strings.TrimSpace(e.val.Value)); err == nil && v >= 1 {
+				s.ReconnectMaxIntervalSeconds = v
+			}
+
+		case keyTimeout:
+			if v, err := strconv.Atoi(strings.TrimSpace(e.val.Value)); err == nil && v >= 0 {
+				s.ConnectionTimeoutSeconds = v
+			}
+		}
+	}
+
+	return s
+}
+
+// stringsFromNode reads a list of strings the way viper's GetStringSlice does
+func stringsFromNode(n *yaml.Node) []string {
+	out := []string{}
+
+	switch n.Kind {
+	case yaml.ScalarNode:
+		out = append(out, strings.Fields(n.Value)...)
+
+	case yaml.SequenceNode:
+		for _, item := range n.Content {
+			if item.Kind == yaml.ScalarNode && strings.TrimSpace(item.Value) != "" {
+				out = append(out, strings.TrimSpace(item.Value))
+			}
+		}
+	}
+
+	return out
+}
+
+func mappingFromNode(n *yaml.Node) map[string][]string {
+	out := map[string][]string{}
+
+	if n.Kind != yaml.MappingNode {
+		return out
+	}
+
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		index, err := strconv.Atoi(strings.TrimSpace(n.Content[i].Value))
+		if err != nil || index < 0 {
+			continue
+		}
+
+		// viper reads a scalar as one target (device names have spaces), a list as its elements
+		var targets []string
+
+		if value := n.Content[i+1]; value.Kind == yaml.ScalarNode {
+			if text := strings.TrimSpace(value.Value); text != "" && value.Tag != "!!null" {
+				targets = []string{text}
+			}
+		} else {
+			targets = stringsFromNode(value)
+		}
+
+		if len(targets) > 0 {
+			out[strconv.Itoa(index)] = targets
+		}
+	}
+
+	return out
+}
+
+// edit replaces lines start..end (1-based, inclusive) with lines. An insertion has end == start-1 and puts
+// the lines in front of line start
+type edit struct {
+	start, end int
+	lines      []string
+	seq        int
+}
+
+// patchConfig returns data changed so that it holds want. Only values that differ from what data already
+// says are touched. If data has no entries at all (new or empty file), everything is written
+func patchConfig(data []byte, want Settings) (out []byte, changed bool, err error) {
+	d, err := parseConfigDoc(data)
+	if err != nil {
+		return nil, false, err
+	}
+
+	p := &patcher{doc: d, edits: nil}
+	current := d.settings()
+	fresh := len(d.top) == 0
+
+	p.mapping(current, want, fresh)
+	p.scalar(keyInvert, strconv.FormatBool(want.InvertSliders), current.InvertSliders != want.InvertSliders || fresh)
+	p.scalar(keyCOMPort, renderScalar(want.COMPort), current.COMPort != want.COMPort || fresh)
+	p.scalar(keyBaudRate, strconv.Itoa(want.BaudRate), current.BaudRate != want.BaudRate || fresh)
+	p.scalar(keyNoise, renderScalar(want.NoiseReduction), current.NoiseReduction != want.NoiseReduction || fresh)
+	p.usbIDs(current, want, fresh)
+	p.scalar(keyReconnect, strconv.Itoa(want.ReconnectMaxIntervalSeconds),
+		current.ReconnectMaxIntervalSeconds != want.ReconnectMaxIntervalSeconds || fresh)
+	p.scalar(keyTimeout, strconv.Itoa(want.ConnectionTimeoutSeconds),
+		current.ConnectionTimeoutSeconds != want.ConnectionTimeoutSeconds || fresh)
+
+	if len(p.edits) == 0 {
+		return data, false, nil
+	}
+
+	patched := d.apply(p.edits, fresh)
+
+	// never write something that doesn't say what the user asked for
+	check, err := parseConfigDoc(patched)
+	if err != nil {
+		return nil, false, fmt.Errorf("the patched file doesn't parse: %w", err)
+	}
+
+	if got := check.settings(); !equalSettings(got, want) {
+		return nil, false, fmt.Errorf("the patched file doesn't read back as requested: %+v", got)
+	}
+
+	return patched, true, nil
+}
+
+type patcher struct {
+	doc   *configDoc
+	edits []edit
+}
+
+func (p *patcher) add(start, end int, lines []string) {
+	p.edits = append(p.edits, edit{start: start, end: end, lines: lines, seq: len(p.edits)})
+}
+
+// appendAtEnd adds lines at the end of the file
+func (p *patcher) appendAtEnd(lines []string) {
+	p.add(len(p.doc.lines)+1, len(p.doc.lines), lines)
+}
+
+// scalar sets a top-level key to a single-line value
+func (p *patcher) scalar(key string, rendered string, differs bool) {
+	if !differs {
+		return
+	}
+
+	e, ok := findEntry(p.doc.top, key)
+	if !ok {
+		p.appendAtEnd([]string{key + ": " + rendered})
+		return
+	}
+
+	// key: value  # comment, all on one line: swap just the value
+	if e.start == e.end && e.val.Line == e.key.Line && e.val.Kind == yaml.ScalarNode && e.val.Value != "" {
+		line := p.doc.lines[e.start-1]
+		runes := []rune(line)
+		from := e.val.Column - 1
+		to := scalarEnd(runes, from, e.val.Style)
+
+		if from >= 0 && from <= to && to <= len(runes) {
+			p.add(e.start, e.end, []string{string(runes[:from]) + rendered + string(runes[to:])})
+			return
+		}
+	}
+
+	p.add(e.start, e.end, withLineComment([]string{key + ": " + rendered}, entryComment(e)))
+}
+
+// usbIDs sets usb_ids. An empty list is written as [] for an existing key so that comments around it stay
+func (p *patcher) usbIDs(current, want Settings, fresh bool) {
+	if equalStrings(current.USBIDs, want.USBIDs) && !(fresh && len(want.USBIDs) > 0) {
+		return
+	}
+
+	e, ok := findEntry(p.doc.top, keyUSBIDs)
+
+	if len(want.USBIDs) == 0 {
+		if ok {
+			p.add(e.start, e.end, withLineComment([]string{keyUSBIDs + ": []"}, entryComment(e)))
+		}
+
+		return
+	}
+
+	lines := []string{keyUSBIDs + ":"}
+	for _, id := range want.USBIDs {
+		lines = append(lines, "  - "+quoteDouble(id))
+	}
+
+	if ok {
+		p.add(e.start, e.end, withLineComment(lines, entryComment(e)))
+	} else {
+		p.appendAtEnd(lines)
+	}
+}
+
+// mapping updates slider_mapping slider by slider
+func (p *patcher) mapping(current, want Settings, fresh bool) {
+	if equalMappings(current.SliderMapping, want.SliderMapping) && !fresh {
+		return
+	}
+
+	e, ok := findEntry(p.doc.top, keySliderMapping)
+	if !ok {
+		p.appendAtEnd(renderMappingBlock(want.SliderMapping))
+		return
+	}
+
+	// patch slider by slider if there is a block mapping to patch, otherwise write the whole thing
+	if e.val.Kind != yaml.MappingNode || e.val.Style&yaml.FlowStyle != 0 || len(e.val.Content) == 0 ||
+		len(want.SliderMapping) == 0 {
+
+		p.add(e.start, e.end, withLineComment(renderMappingBlock(want.SliderMapping), entryComment(e)))
+		return
+	}
+
+	sliders := computeEntries(e.val, p.doc.lines, e.end)
+	indent := strings.Repeat(" ", sliders[0].key.Column-1)
+
+	byIndex := map[int]entry{}
+	for _, s := range sliders {
+		if index, err := strconv.Atoi(strings.TrimSpace(s.key.Value)); err == nil {
+			byIndex[index] = s
+		}
+	}
+
+	for _, key := range sortedSliderKeys(current.SliderMapping) {
+		if _, stays := want.SliderMapping[key]; !stays {
+			index, _ := strconv.Atoi(key)
+			if s, ok := byIndex[index]; ok {
+				p.add(s.start, s.end, nil)
+			}
+		}
+	}
+
+	for _, key := range sortedSliderKeys(want.SliderMapping) {
+		targets := want.SliderMapping[key]
+		index, _ := strconv.Atoi(key)
+
+		old, exists := byIndex[index]
+		if exists && equalStrings(current.SliderMapping[key], targets) {
+			continue
+		}
+
+		if exists {
+			p.add(old.start, old.end, withLineComment(renderSlider(indent, key, targets, old.val), entryComment(old)))
+			continue
+		}
+
+		// new slider: after the closest smaller one, or first in the mapping
+		after := e.start
+		best := -1
+
+		for i, s := range byIndex {
+			if i < index && i > best {
+				best = i
+				after = s.end
+			}
+		}
+
+		p.add(after+1, after, renderSlider(indent, key, targets, nil))
+	}
+}
+
+// renderSlider renders the lines of one slider_mapping entry. An existing entry's list style is kept
+func renderSlider(indent string, key string, targets []string, old *yaml.Node) []string {
+	asList := len(targets) > 1
+	flow := false
+
+	if old != nil && old.Kind == yaml.SequenceNode {
+		asList = true
+		flow = old.Style&yaml.FlowStyle != 0
+	}
+
+	if !asList {
+		return []string{indent + key + ": " + renderScalar(targets[0])}
+	}
+
+	if flow {
+		items := make([]string, len(targets))
+		for i, target := range targets {
+			items[i] = renderScalar(target)
+		}
+
+		return []string{indent + key + ": [" + strings.Join(items, ", ") + "]"}
+	}
+
+	lines := []string{indent + key + ":"}
+	for _, target := range targets {
+		lines = append(lines, indent+"  - "+renderScalar(target))
+	}
+
+	return lines
+}
+
+func renderMappingBlock(m map[string][]string) []string {
+	if len(m) == 0 {
+		return []string{keySliderMapping + ": {}"}
+	}
+
+	lines := []string{keySliderMapping + ":"}
+	for _, key := range sortedSliderKeys(m) {
+		lines = append(lines, renderSlider("  ", key, m[key], nil)...)
+	}
+
+	return lines
+}
+
+// renderScalar renders a string for YAML, quoting it if it has to be
+func renderScalar(s string) string {
+	out, err := yaml.Marshal(s)
+	if err != nil {
+		return quoteDouble(s)
+	}
+
+	text := strings.TrimRight(string(out), "\r\n")
+
+	// block scalars and anything spanning lines are not what we want in a one-line value
+	if strings.ContainsAny(text, "\r\n") {
+		return quoteDouble(s)
+	}
+
+	return text
+}
+
+func quoteDouble(s string) string {
+	var b strings.Builder
+
+	b.WriteByte('"')
+
+	for _, r := range s {
+		switch r {
+		case '"':
+			b.WriteString(`\"`)
+		case '\\':
+			b.WriteString(`\\`)
+		default:
+			b.WriteRune(r)
+		}
+	}
+
+	b.WriteByte('"')
+
+	return b.String()
+}
+
+// scalarEnd returns the rune index just behind the scalar that starts at from
+func scalarEnd(runes []rune, from int, style yaml.Style) int {
+	if from < 0 || from >= len(runes) {
+		return from
+	}
+
+	switch {
+	case style&yaml.DoubleQuotedStyle != 0:
+		for i := from + 1; i < len(runes); i++ {
+			if runes[i] == '\\' {
+				i++
+			} else if runes[i] == '"' {
+				return i + 1
+			}
+		}
+
+	case style&yaml.SingleQuotedStyle != 0:
+		for i := from + 1; i < len(runes); i++ {
+			if runes[i] == '\'' {
+				if i+1 < len(runes) && runes[i+1] == '\'' {
+					i++
+					continue
+				}
+
+				return i + 1
+			}
+		}
+
+	default:
+		end := len(runes)
+
+		for i := from; i < len(runes); i++ {
+			if runes[i] == '#' && i > from && (runes[i-1] == ' ' || runes[i-1] == '\t') {
+				end = i
+				break
+			}
+		}
+
+		for end > from && (runes[end-1] == ' ' || runes[end-1] == '\t') {
+			end--
+		}
+
+		return end
+	}
+
+	return len(runes)
+}
+
+// entryComment returns the comment that trails the first line of an entry ("# text"), or ""
+func entryComment(e entry) string {
+	if e.key.LineComment != "" {
+		return e.key.LineComment
+	}
+
+	if e.val.Line == e.key.Line {
+		return e.val.LineComment
+	}
+
+	return ""
+}
+
+func withLineComment(lines []string, comment string) []string {
+	if comment != "" && len(lines) > 0 {
+		lines[0] += "  " + comment
+	}
+
+	return lines
+}
+
+// apply performs the edits and joins the lines
+func (d *configDoc) apply(edits []edit, fresh bool) []byte {
+	sort.SliceStable(edits, func(i, j int) bool {
+		if edits[i].start != edits[j].start {
+			return edits[i].start < edits[j].start
+		}
+
+		// insertions go in front of a replacement that starts at the same line
+		insertI, insertJ := edits[i].end < edits[i].start, edits[j].end < edits[j].start
+		if insertI != insertJ {
+			return insertI
+		}
+
+		return edits[i].seq < edits[j].seq
+	})
+
+	var out []string
+
+	if fresh && len(d.lines) == 0 {
+		out = append(out, strings.Split(strings.TrimSuffix(newConfigHeader, "\n"), "\n")...)
+	}
+
+	next := 0
+	skipUntil := 0
+
+	for lineNo := 1; lineNo <= len(d.lines)+1; lineNo++ {
+
+		// insertions and replacements that begin here
+		for next < len(edits) && edits[next].start == lineNo {
+			e := edits[next]
+			out = append(out, e.lines...)
+
+			if e.end >= e.start && e.end > skipUntil {
+				skipUntil = e.end
+			}
+
+			next++
+		}
+
+		if lineNo > len(d.lines) {
+			break
+		}
+
+		if lineNo <= skipUntil {
+			continue
+		}
+
+		out = append(out, d.lines[lineNo-1])
+	}
+
+	text := strings.Join(out, d.eol) + d.eol
+	if d.bom {
+		text = "\xef\xbb\xbf" + text
+	}
+
+	return []byte(text)
+}
