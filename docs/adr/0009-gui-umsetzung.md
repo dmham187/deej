@@ -2,7 +2,7 @@
 
 - **Status:** Proposed
 - **Datum:** 2026-10-17
-- **Betrifft:** neues Paket `pkg/deej/gui` (+ `gui/web`, `gui/demo`), `pkg/deej/gui_backend.go`, `pkg/deej/config.go`, `pkg/deej/tray.go`, `pkg/deej/calibration_manager.go`, `pkg/deej/util`, `go.mod`
+- **Betrifft:** neues Paket `pkg/deej/gui` (+ `gui/web`, `gui/demo`), `pkg/deej/gui_backend.go`, `pkg/deej/config.go` (Watcher), `pkg/deej/tray.go`, `pkg/deej/calibration_manager.go`, `pkg/deej/util`, `go.mod`
 
 ## Kontext
 
@@ -21,17 +21,21 @@ Befunde im Code, die die Entscheidungen prägen:
 - `CanonicalConfig.onConfigReloaded` sendet blockierend an alle
   Reload-Abonnenten; `SubscribeToChanges` ist nicht synchronisiert. Abonnenten
   müssen deshalb früh (vor `run()`) und dauerhaft lesend registriert werden.
-- Der Watcher in `WatchConfigFileChanges` reagiert nur auf `fsnotify.Write`.
-  Atomares Schreiben (temporäre Datei + Rename) erzeugt aber ein `Create`-Ereignis.
+- Der Config-Watcher beruht auf `viper.WatchConfig`. Dessen Ereignisschleife
+  **beendet sich dauerhaft**, sobald sie ein `Remove` der Config-Datei sieht
+  (`viper.go`, `event.Op&fsnotify.Remove`). Atomares Ersetzen (temporäre Datei +
+  Rename) erzeugt unter Windows genau diese Folge `Remove`, `Create`: es gibt
+  dann weder einen Reload noch je wieder einen. Gemessen mit fsnotify und viper
+  v1.7.1 auf Windows 11; dasselbe Problem hat jeder Editor, der per Rename speichert.
+  Das atomare Schreiben aus ADR-0004 ist damit mit dem alten Watcher nicht vereinbar.
 - Experiment: `yaml.v3` mit Node-API **und** Encoder (`SetIndent(2)`) schreibt
   `config.yaml.example` nicht stabil zurück. Kommentare bleiben zwar erhalten,
   aber Leerzeilen verschwinden, und zwischen den Zeilen eines Kommentarblocks
   erscheinen neue Leerzeilen. „Nur geänderte Schlüssel unterscheiden sich“ ist so
   nicht erreichbar.
-- Viper zerlegt einen **skalaren** `slider_mapping`-Wert über
-  `strings.Fields` (`cast.ToStringSlice`). `0: Speakers (Realtek)` wird zur Liste
-  `Speakers`, `(Realtek)`. Ein Ziel mit Leerzeichen muss deshalb als YAML-Liste
-  geschrieben werden.
+- Viper liest einen **skalaren** `slider_mapping`-Wert als ein Ziel (so auch
+  Gerätenamen mit Leerzeichen), eine Liste als mehrere. Das ist per Test gegen
+  Viper abgesichert; `usb_ids` als Skalar dagegen wird an Leerzeichen zerlegt.
 
 ## Entscheidungstreiber
 
@@ -174,9 +178,9 @@ genutzt (Node-Baum mit Zeile/Spalte und Kommentaren), geschrieben wird per
    gelöscht. Alles andere bleibt Byte für Byte erhalten, einschließlich Leerzeilen,
    Kommentaren und Zeilenenden (CRLF/LF wird erkannt). Skalare behalten Kommentare
    in derselben Zeile.
-3. Werte werden mit `yaml.Marshal` gerendert (automatisches Quoting), Ziele mit
-   Leerzeichen oder mehr als ein Ziel als Liste (siehe Kontext). Bestehende
-   Listen- bzw. Flow-Schreibweise eines Slider-Eintrags bleibt erhalten.
+3. Werte werden mit `yaml.Marshal` gerendert (automatisches Quoting), mehrere
+   Ziele als Block-Liste, ein Ziel als Skalar. Eine bestehende Listen- bzw.
+   Flow-Schreibweise eines Slider-Eintrags bleibt erhalten.
 4. Das Ergebnis wird **nochmals geparst und gelesen**; weicht es von der Eingabe
    ab (Patch-Fehler), wird nichts geschrieben (Fehler `write_failed`).
 5. Schreiben mit `util.WriteFileAtomic` (aus `calibration_store.go` herausgelöst,
@@ -209,8 +213,15 @@ Reload-Pfad, ADR-0004), unterdrückt aber den Toast:
   die Benachrichtigung. Eine **manuelle** Änderung hat einen anderen Hash und
   meldet weiterhin. Ein Hash statt eines Zeitfensters verhindert, dass eine
   gleichzeitige Handänderung verschluckt wird.
-- Der Watcher reagiert künftig auf `Write` **und** `Create`, sonst würde das
-  atomare Schreiben (Rename) keinen Reload auslösen.
+- **Eigener Watcher statt `viper.WatchConfig`** (Abweichung von „bestehender
+  Hot-Reload“ in ADR-0004; der Reload-Pfad `Load` → Benachrichtigung →
+  `onConfigReloaded` bleibt derselbe, nur der Auslöser ist ersetzt). Er überwacht
+  das Verzeichnis per fsnotify, reagiert auf `Write` und `Create` der
+  Config-Datei (`Remove`/`Rename` sind nur die kurze Lücke beim Ersetzen),
+  entprellt 100 ms nach dem letzten Ereignis und lädt nur neu, wenn sich der
+  Inhalt (SHA-256) tatsächlich geändert hat. Das ersetzt auch die frühere
+  Sperre „maximal ein Reload je 500 ms“, die eine zweite echte Änderung
+  verschluckte. Editoren, die per Rename speichern, werden damit erstmals erkannt.
 
 ### 7. Externe Änderungen
 
@@ -275,10 +286,11 @@ keine Generics.
 - Negativ: Der Textpatch ist eigener Code (Zeilenlogik) und braucht Tests mit
   Grenzfällen (Flow-Stil, fehlende Schlüssel, CRLF). Die Absicherung ist die
   Rückprüfung nach dem Patch.
-- Negativ: Der Watcher-Eingriff (`Create`) betrifft auch Editoren, die per Rename
-  speichern; das ist gewollt (sie wurden bisher nicht erkannt).
-- Risiko: Bei `Write`+`Create` für dieselbe Speicherung greift die vorhandene
-  500-ms-Entprellung.
+- Negativ: Der Austausch des Watchers in `config.go` ist der größte Eingriff in
+  bestehenden Code (Merge mit Upstream, ADR-0001). Dafür gibt es Tests mit echtem
+  Dateisystem (Rename-Ersetzung mehrfach hintereinander, Doppelereignisse).
+- Risiko: Ein Wechsel des Verzeichnisses der Config zur Laufzeit wird nicht
+  verfolgt (wie bisher).
 
 ## Akzeptanzkriterien
 
