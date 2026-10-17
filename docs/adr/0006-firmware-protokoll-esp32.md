@@ -94,9 +94,33 @@ auf `expectedLinePattern`; Upstream-Clients ignorieren sie daher
 - Folgearbeit: Auf der Firmware-Seite ein Watchdog, damit ein hängender ESP
   sich neu startet und dann `!info|boot` meldet.
 
+## Ergänzung 2026-10-17: Aktuell eingesetzte Firmware
+
+Die laufende Firmware ist der Upstream-Sketch mit drei Abweichungen:
+
+- **5 Slider** an `A0`–`A4`.
+- **Skalierung `analogRead(...) / 4`:** Das macht aus 12 Bit (0–4095) die
+  Werte 0–1023. Der ADC-Wert 4095 ergibt 1023, die Skalierung passt damit zum
+  Client. Eine Mittelung gegen ADC-Rauschen gibt es nicht.
+- **Startmeldung** `Geht los...` nach `Serial.begin(9600)`. Sie passt nicht auf
+  `expectedLinePattern` und wird vom Client ignoriert, weshalb sie aktuell
+  unschädlich ist. Mit dieser ADR wird sie durch `!info|boot` ersetzt.
+  Hinweis: Beim nativen USB-CDC des C3 kann eine Meldung direkt nach dem Start
+  verloren gehen, wenn der PC den Port noch nicht geöffnet hat. Zuverlässig ist
+  sie nur, wenn die Firmware sie nach dem Öffnen des Ports wiederholt oder
+  der Client per `Serial`-Verbindungsstatus wartet (`if (Serial)`).
+- Sendet weiterhin **kontinuierlich alle 10 ms** (kein Senden bei Änderung,
+  kein Heartbeat). Solange das so ist, ist `connection_timeout_seconds: 5`
+  unproblematisch, und die Reconnect-Logik aus ADR-0003 funktioniert ohne
+  Firmware-Änderung.
+
+Damit ist die Slider-Anzahl (5, Pins `A0`–`A4`) für die erste
+ESP32-Firmware festgelegt.
+
 ## Offene Fragen
 
-- Wie viele Slider und welche Pins am C3 Super Mini?
+- Slider-Anzahl: Die ursprüngliche Frage ist mit 5 beantwortet; ob sie später
+  per GUI/Firmware konfigurierbar sein soll, ist offen (ADR-0004).
 - Soll die Firmware später auch Befehle vom PC entgegennehmen (z. B.
   Slider-Anzahl abfragen, LED-Status)? Das wäre ein eigenes Protokoll-Update.
 - Heartbeat-Intervall 1 s ausreichend oder lieber 500 ms?
