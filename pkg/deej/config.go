@@ -27,7 +27,13 @@ type CanonicalConfig struct {
 
 	NoiseReductionLevel string
 
-	logger             *zap.SugaredLogger
+	// how long to wait at most between reconnection attempts to the controller
+	ReconnectMaxInterval time.Duration
+
+	// how long the controller may stay silent before the connection is considered dead (0 disables)
+	ConnectionTimeout time.Duration
+
+	logger            *zap.SugaredLogger
 	notifier           Notifier
 	stopWatcherChannel chan bool
 
@@ -53,9 +59,14 @@ const (
 	configKeyCOMPort             = "com_port"
 	configKeyBaudRate            = "baud_rate"
 	configKeyNoiseReductionLevel = "noise_reduction"
+	configKeyReconnectMaxSeconds = "reconnect_max_interval_seconds"
+	configKeyConnectionTimeout   = "connection_timeout_seconds"
 
 	defaultCOMPort  = "COM4"
 	defaultBaudRate = 9600
+
+	defaultReconnectMaxSeconds = 10
+	defaultConnectionTimeout   = 5
 )
 
 // has to be defined as a non-constant because we're using path.Join
@@ -89,6 +100,8 @@ func NewConfig(logger *zap.SugaredLogger, notifier Notifier) (*CanonicalConfig, 
 	userConfig.SetDefault(configKeyInvertSliders, false)
 	userConfig.SetDefault(configKeyCOMPort, defaultCOMPort)
 	userConfig.SetDefault(configKeyBaudRate, defaultBaudRate)
+	userConfig.SetDefault(configKeyReconnectMaxSeconds, defaultReconnectMaxSeconds)
+	userConfig.SetDefault(configKeyConnectionTimeout, defaultConnectionTimeout)
 
 	internalConfig := viper.New()
 	internalConfig.SetConfigName(internalConfigName)
@@ -238,6 +251,30 @@ func (cc *CanonicalConfig) populateFromVipers() error {
 
 	cc.InvertSliders = cc.userConfig.GetBool(configKeyInvertSliders)
 	cc.NoiseReductionLevel = cc.userConfig.GetString(configKeyNoiseReductionLevel)
+
+	reconnectMaxSeconds := cc.userConfig.GetInt(configKeyReconnectMaxSeconds)
+	if reconnectMaxSeconds < 1 {
+		cc.logger.Warnw("Invalid reconnect interval specified, using default value",
+			"key", configKeyReconnectMaxSeconds,
+			"invalidValue", reconnectMaxSeconds,
+			"defaultValue", defaultReconnectMaxSeconds)
+
+		reconnectMaxSeconds = defaultReconnectMaxSeconds
+	}
+
+	cc.ReconnectMaxInterval = time.Duration(reconnectMaxSeconds) * time.Second
+
+	connectionTimeoutSeconds := cc.userConfig.GetInt(configKeyConnectionTimeout)
+	if connectionTimeoutSeconds < 0 {
+		cc.logger.Warnw("Invalid connection timeout specified, using default value",
+			"key", configKeyConnectionTimeout,
+			"invalidValue", connectionTimeoutSeconds,
+			"defaultValue", defaultConnectionTimeout)
+
+		connectionTimeoutSeconds = defaultConnectionTimeout
+	}
+
+	cc.ConnectionTimeout = time.Duration(connectionTimeoutSeconds) * time.Second
 
 	cc.logger.Debug("Populated config fields from vipers")
 

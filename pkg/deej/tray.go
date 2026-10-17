@@ -17,6 +17,25 @@ func (d *Deej) initializeTray(onDone func()) {
 		systray.SetTitle("deej")
 		systray.SetTooltip("deej")
 
+		connectionStatus := systray.AddMenuItem("Controller: connecting...", "Connection status of your deej controller")
+		connectionStatus.Disable()
+
+		d.serial.OnConnectionStateChange(func(state ConnectionState, err error) {
+			switch state {
+			case StateConnected:
+				connectionStatus.SetTitle("Controller: connected")
+				systray.SetTooltip("deej - connected")
+			case StateConnecting:
+				connectionStatus.SetTitle("Controller: connecting...")
+				systray.SetTooltip("deej - connecting")
+			default:
+				connectionStatus.SetTitle("Controller: not connected (retrying)")
+				systray.SetTooltip("deej - controller not connected")
+			}
+		})
+
+		systray.AddSeparator()
+
 		editConfig := systray.AddMenuItem("Edit configuration", "Open config file with notepad")
 		editConfig.SetIcon(icon.EditConfig)
 

@@ -25,3 +25,11 @@ baud_rate: 9600
 # adjust the amount of signal noise reduction depending on your hardware quality
 # supported values are "low" (excellent hardware), "default" (regular hardware) or "high" (bad, noisy hardware)
 noise_reduction: default
+
+# deej reconnects automatically if the controller is unplugged or not connected yet
+# the longest pause (in seconds) between two reconnection attempts
+reconnect_max_interval_seconds: 10
+
+# if the controller sends nothing for this many seconds, the connection is considered dead and renewed
+# set to 0 to disable (e.g. if your firmware only sends data when a slider moves)
+connection_timeout_seconds: 5
