@@ -59,6 +59,14 @@ type SerialIO struct {
 
 	// replaceable for tests
 	openPort func(serial.OpenOptions) (io.ReadWriteCloser, error)
+	listPorts func() ([]PortInfo, error)
+
+	// auto-detection (see serial_discovery.go)
+	probeTimeout time.Duration
+	lastGoodPort string
+
+	// the com_port value from the config that connOptions was derived from (e.g. "auto" or "COM4")
+	configuredPort string
 
 	// timing, derived from the config on Start unless already set (tests)
 	backoffInitial time.Duration
@@ -109,6 +117,8 @@ func NewSerialIO(deej *Deej, logger *zap.SugaredLogger) (*SerialIO, error) {
 		deej:                deej,
 		logger:              logger,
 		openPort:            serial.Open,
+		listPorts:           listSerialPorts,
+		probeTimeout:        defaultProbeTimeout,
 		stopChannel:         make(chan struct{}),
 		doneChannel:         make(chan struct{}),
 		renewChannel:        make(chan struct{}, 1),
@@ -236,11 +246,11 @@ func (sio *SerialIO) connectionParamsChanged() bool {
 	defer sio.stateLock.RUnlock()
 
 	// before the first attempt there is nothing to compare against
-	if sio.connOptions.PortName == "" {
+	if sio.configuredPort == "" {
 		return false
 	}
 
-	return sio.deej.config.ConnectionInfo.COMPort != sio.connOptions.PortName ||
+	return sio.deej.config.ConnectionInfo.COMPort != sio.configuredPort ||
 		uint(sio.deej.config.ConnectionInfo.BaudRate) != sio.connOptions.BaudRate
 }
 
@@ -353,6 +363,7 @@ func (sio *SerialIO) open() (io.ReadWriteCloser, error) {
 
 	sio.stateLock.Lock()
 	sio.connOptions = options
+	sio.configuredPort = options.PortName
 	sio.stateLock.Unlock()
 
 	sio.logger.Debugw("Attempting serial connection",
@@ -360,10 +371,29 @@ func (sio *SerialIO) open() (io.ReadWriteCloser, error) {
 		"baudRate", options.BaudRate,
 		"minReadSize", minimumReadSize)
 
-	conn, err := sio.openPort(options)
+	var conn io.ReadWriteCloser
+	var err error
+
+	if isAutoPort(options.PortName) {
+		var foundPort string
+
+		conn, foundPort, err = sio.discover(options)
+		if err == nil {
+			options.PortName = foundPort
+
+			sio.stateLock.Lock()
+			sio.connOptions = options
+			sio.stateLock.Unlock()
+		}
+	} else {
+		conn, err = sio.openPort(options)
+	}
+
 	if err != nil {
 		return nil, fmt.Errorf("open serial connection: %w", err)
 	}
+
+	sio.lastGoodPort = options.PortName
 
 	return conn, nil
 }
@@ -520,6 +550,10 @@ func (sio *SerialIO) onConnectFailed(err error) {
 	comPort := sio.deej.config.ConnectionInfo.COMPort
 
 	switch {
+	case errors.Is(err, errNoControllerFound):
+		sio.deej.notifier.Notify("Can't find your controller!",
+			"Make sure it is plugged in and not used by another program. deej will keep retrying.")
+
 	case errors.Is(err, os.ErrPermission):
 		sio.deej.notifier.Notify(fmt.Sprintf("Can't connect to %s!", comPort),
 			"This serial port is busy, make sure to close any serial monitor or other deej instance. deej will keep retrying.")

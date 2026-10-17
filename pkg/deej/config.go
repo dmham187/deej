@@ -23,6 +23,9 @@ type CanonicalConfig struct {
 		BaudRate int
 	}
 
+	// USB vendor/product IDs ("VID:PID", PID may be "*") that auto-detection considers; empty means built-in defaults
+	USBIDs []string
+
 	InvertSliders bool
 
 	NoiseReductionLevel string
@@ -58,11 +61,12 @@ const (
 	configKeyInvertSliders       = "invert_sliders"
 	configKeyCOMPort             = "com_port"
 	configKeyBaudRate            = "baud_rate"
+	configKeyUSBIDs              = "usb_ids"
 	configKeyNoiseReductionLevel = "noise_reduction"
 	configKeyReconnectMaxSeconds = "reconnect_max_interval_seconds"
 	configKeyConnectionTimeout   = "connection_timeout_seconds"
 
-	defaultCOMPort  = "COM4"
+	defaultCOMPort  = autoPortName
 	defaultBaudRate = 9600
 
 	defaultReconnectMaxSeconds = 10
@@ -238,6 +242,7 @@ func (cc *CanonicalConfig) populateFromVipers() error {
 
 	// get the rest of the config fields - viper saves us a lot of effort here
 	cc.ConnectionInfo.COMPort = cc.userConfig.GetString(configKeyCOMPort)
+	cc.USBIDs = cc.userConfig.GetStringSlice(configKeyUSBIDs)
 
 	cc.ConnectionInfo.BaudRate = cc.userConfig.GetInt(configKeyBaudRate)
 	if cc.ConnectionInfo.BaudRate <= 0 {
