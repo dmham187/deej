@@ -1,6 +1,6 @@
 # ADR-0002: Automatische Erkennung des Serial-Ports
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Datum:** 2026-10-17
 - **Betrifft:** `pkg/deej/serial.go`, `pkg/deej/config.go`, `config.yaml`, `go.mod`
 

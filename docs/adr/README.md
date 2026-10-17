@@ -9,11 +9,11 @@ Dieses Verzeichnis hält die Architekturentscheidungen dieses Forks von
 | ADR | Titel | Status |
 |-----|-------|--------|
 | [0001](0001-fork-baseline-und-adr-prozess.md) | Fork-Baseline und ADR-Prozess | Accepted |
-| [0002](0002-automatische-port-erkennung.md) | Automatische Erkennung des Serial-Ports | Proposed |
-| [0003](0003-automatisches-wiederverbinden.md) | Automatisches Wiederverbinden | Proposed |
+| [0002](0002-automatische-port-erkennung.md) | Automatische Erkennung des Serial-Ports | Accepted |
+| [0003](0003-automatisches-wiederverbinden.md) | Automatisches Wiederverbinden | Accepted |
 | [0004](0004-konfigurations-gui.md) | GUI für die Konfiguration | Proposed |
-| [0005](0005-autostart.md) | Autostart (wählbar) | Proposed |
-| [0006](0006-firmware-protokoll-esp32.md) | Firmware und Protokoll (ESP32-C3, Heartbeat) | Proposed |
+| [0005](0005-autostart.md) | Autostart (wählbar) | Accepted |
+| [0006](0006-firmware-protokoll-esp32.md) | Firmware und Protokoll (ESP32-C3, Heartbeat) | Accepted |
 | [0007](0007-slider-kalibrierung.md) | Slider-Kalibrierung | Proposed |
 | [0008](0008-logging-in-datei.md) | Logging in Datei bei allen Build-Typen | Accepted |
 

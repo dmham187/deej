@@ -1,6 +1,6 @@
 # ADR-0006: Firmware und Protokoll für den ESP32-C3
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Datum:** 2026-10-17
 - **Betrifft:** `arduino/` (neue ESP32-Firmware), `pkg/deej/serial.go`
 
