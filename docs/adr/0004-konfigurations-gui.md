@@ -1,6 +1,6 @@
 # ADR-0004: GUI für die Konfiguration
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Datum:** 2026-10-17
 - **Betrifft:** neues Paket `pkg/deej/gui` (o. ä.), `pkg/deej/tray.go`, `pkg/deej/config.go`, `go.mod`
 

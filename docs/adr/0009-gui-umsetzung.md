@@ -1,6 +1,6 @@
 # ADR-0009: Umsetzung der Konfigurations-GUI
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Datum:** 2026-10-17
 - **Betrifft:** neues Paket `pkg/deej/gui` (+ `gui/web`, `gui/demo`), `pkg/deej/gui_backend.go`, `pkg/deej/config.go` (Watcher), `pkg/deej/tray.go`, `pkg/deej/calibration_manager.go`, `pkg/deej/util`, `go.mod`
 
