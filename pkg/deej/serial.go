@@ -65,6 +65,9 @@ type SerialIO struct {
 	probeTimeout time.Duration
 	lastGoodPort string
 
+	// when each firmware error code was last announced to the user (supervisor goroutine only)
+	firmwareErrorNotified map[string]time.Time
+
 	// the com_port value from the config that connOptions was derived from (e.g. "auto" or "COM4")
 	configuredPort string
 
@@ -439,6 +442,10 @@ func (sio *SerialIO) session(conn io.ReadWriteCloser) error {
 			return fmt.Errorf("no data received for %s", sio.silenceTimeout)
 
 		case line := <-lines:
+			if sio.handleFirmwareMessage(logger, line) {
+				continue
+			}
+
 			if silenceTimer != nil && expectedLinePattern.MatchString(line) {
 				if !silenceTimer.Stop() {
 					select {

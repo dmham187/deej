@@ -117,6 +117,31 @@ Die laufende Firmware ist der Upstream-Sketch mit drei Abweichungen:
 Damit ist die Slider-Anzahl (5, Pins `A0`–`A4`) für die erste
 ESP32-Firmware festgelegt.
 
+## Ergänzung 2026-10-17: Umsetzung (Branch `feature/esp32-firmware`)
+
+- **Firmware:** `arduino/deej-esp32c3/deej-esp32c3.ino`, 5 Slider an `A0`–`A4`.
+  Kompiliert mit `arduino-cli` für `esp32:esp32:nologo_esp32c3_super_mini`
+  (ESP32-Core 3.3.11, „USB CDC On Boot“ aktiv). Noch nicht auf dem Gerät
+  geflasht und erprobt.
+- **Senden:** bei Änderung (Schwelle 2 von 1023, Endanschläge werden immer exakt
+  gemeldet) und mindestens alle 1000 ms als Heartbeat; ADC-Mittelung über
+  8 Messungen; Schleife alle 5 ms. Gesendet wird nur, solange der PC den Port
+  geöffnet hat (`if (Serial)`), damit native USB-Schreibzugriffe nicht blockieren.
+- **Meldezeilen:** `!info|boot` beim Start, `!info|hello` sobald der PC den Port
+  öffnet (neu gegenüber der Entscheidung oben; danach folgt sofort die
+  vollständige Sliderzeile), `!err|adc_fail` bei fehlgeschlagenem ADC-Lesen,
+  höchstens alle 10 s.
+- **Client:** `pkg/deej/serial_messages.go`. `!info` wird geloggt, `boot` und
+  `hello` lösen einen Resync aller Slider aus. `!err` wird geloggt und löst pro
+  Fehlercode höchstens alle 10 Minuten eine Desktop-Benachrichtigung aus.
+  Unbekannte Arten werden ignoriert.
+- **Nicht umgesetzt:** Watchdog (die API unterscheidet sich zwischen ESP32-Core
+  2.x und 3.x und ist ohne Gerät schwer zu prüfen). `adc_fail` ist nur eine
+  Vorsichtsmaßnahme, ob `analogRead` auf dem C3 überhaupt Fehler zurückgibt, ist
+  ungeprüft.
+- **Verhalten bei Pegelsprung:** Der Client begrenzt nichts; die
+  Rauschunterdrückung des Clients wirkt zusätzlich zur Schwelle der Firmware.
+
 ## Offene Fragen
 
 - Slider-Anzahl: Die ursprüngliche Frage ist mit 5 beantwortet; ob sie später
