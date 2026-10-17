@@ -22,7 +22,7 @@ func calibratedSerialIO(t *testing.T, cal *Calibration, invert bool) (*SerialIO,
 func expectEvents(t *testing.T, events chan SliderMoveEvent, want map[int]float32) {
 	t.Helper()
 
-	for range want {
+	for remaining := len(want); remaining > 0; remaining-- {
 		event := waitForEvent(t, events)
 
 		expected, ok := want[event.SliderID]
