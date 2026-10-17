@@ -1,3 +1,6 @@
+# example configuration - copy this file to "config.yaml" (same folder as deej) and adjust it.
+# config.yaml is ignored by git, so your own settings never end up in a commit.
+
 # process names are case-insensitive
 # you can use 'master' to indicate the master channel, or a list of process names to create a group
 # you can use 'mic' to control your mic input level (uses the default recording device)
@@ -10,10 +13,8 @@ slider_mapping:
   0: master
   1: chrome.exe
   2: spotify.exe
-  3:
-    - pathofexile_x64.exe
-    - rocketleague.exe
-  4: discord.exe
+  3: discord.exe
+  4: deej.unmapped
 
 # set this to true if you want the controls inverted (i.e. top is 0%, bottom is 100%)
 invert_sliders: false
