@@ -88,7 +88,7 @@ func (sio *SerialIO) notifyFirmwareError(message firmwareMessage) {
 
 	sio.firmwareErrorNotified[key] = now
 
-	sio.deej.notifier.Notify("Controller reported a problem", describeFirmwareError(message))
+	sio.notify("Controller reported a problem", describeFirmwareError(message))
 }
 
 func describeFirmwareError(message firmwareMessage) string {

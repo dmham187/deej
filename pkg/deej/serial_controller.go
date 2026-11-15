@@ -312,7 +312,7 @@ func (sio *SerialIO) controllerNotify(key string, title string, text string) {
 	l.notified[key] = now
 	l.lock.Unlock()
 
-	sio.deej.notifier.Notify(title, text)
+	sio.notify(title, text)
 }
 
 type controllerPhase int

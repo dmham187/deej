@@ -34,8 +34,18 @@ func logDirectoryPath() string {
 // NewLogger provides a logger instance for the whole program
 func NewLogger(buildType string) (*zap.SugaredLogger, error) {
 	logger, _, err := newLogger(buildType, logDirectoryPath())
+
+	// a release build has no console: whatever Go itself prints when the program dies (an unrecovered panic
+	// in any goroutine, a fatal runtime error) would be lost. Send it to the log file
+	if err == nil && buildType == buildTypeRelease && openLogFile != nil {
+		redirectCrashOutput(openLogFile)
+	}
+
 	return logger, err
 }
+
+// the log file newLogger opened last, so that NewLogger can point the crash output at it
+var openLogFile *os.File
 
 // newLogger builds the logger, writing to <logDir>/deej-latest-run.log (truncated per run).
 // The returned function closes the log file (it is safe to call even if there is no file).
@@ -91,6 +101,7 @@ func newLogger(buildType string, logDir string) (*zap.SugaredLogger, func() erro
 		if file, setupErr = os.Create(logFilePath); setupErr == nil {
 			cores = append(cores, zapcore.NewCore(zapcore.NewConsoleEncoder(fileEncoderConfig), zapcore.AddSync(file), level))
 			closeFile = file.Close
+			openLogFile = file
 		} else {
 			setupErr = fmt.Errorf("open log file: %w", setupErr)
 		}

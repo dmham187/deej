@@ -32,6 +32,9 @@ type Deej struct {
 	// the browser-based settings page, started on demand (ADR-0004, ADR-0009)
 	settings *gui.Manager
 
+	// closed when deej stops, ends the standby watcher
+	resumeStop chan struct{}
+
 	stopChannel chan bool
 	version     string
 	verbose     bool
@@ -156,6 +159,10 @@ func (d *Deej) run() {
 	// if autostart is on but points to an old location of deej, repair it
 	d.refreshAutostart()
 
+	// notice when the PC comes back from standby
+	d.resumeStop = make(chan struct{})
+	go d.watchForResume(d.resumeStop)
+
 	// watch the config file for changes
 	go d.config.WatchConfigFileChanges()
 
@@ -188,6 +195,10 @@ func (d *Deej) signalStop() {
 
 func (d *Deej) stop() error {
 	d.logger.Info("Stopping")
+
+	if d.resumeStop != nil {
+		close(d.resumeStop)
+	}
 
 	d.settings.Close()
 	d.config.StopWatchingConfigFile()

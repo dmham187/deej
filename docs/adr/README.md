@@ -20,6 +20,7 @@ Dieses Verzeichnis hält die Architekturentscheidungen dieses Forks von
 | [0010](0010-firmware-diagnose.md) | Firmware-Diagnose und genauere Messung | Proposed |
 | [0011](0011-stimmeffekt-mikrofon.md) | Stimmeffekt (Tonhöhe) für das Mikrofon | Proposed (zurückgestellt) |
 | [0012](0012-firmware-konfiguration-ueber-gui.md) | Firmware-Einstellungen über die GUI | Proposed |
+| [0013](0013-standby-und-absturzdiagnose.md) | Standby-Robustheit und Absturzdiagnose | Proposed |
 
 Neue ADRs: [0000-template.md](0000-template.md) kopieren, nächste freie Nummer
 vergeben, in diese Tabelle eintragen.

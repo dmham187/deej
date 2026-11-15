@@ -87,6 +87,7 @@ type SerialIO struct {
 	state            ConnectionState
 	lastError        error
 	stateConsumers   []func(ConnectionState, error)
+	stateEvents      chan stateEvent
 	everConnected    bool
 	notifiedLoss     bool
 	notifiedStartErr bool
@@ -132,6 +133,7 @@ func NewSerialIO(deej *Deej, logger *zap.SugaredLogger) (*SerialIO, error) {
 		stopChannel:         make(chan struct{}),
 		doneChannel:         make(chan struct{}),
 		renewChannel:        make(chan struct{}, 1),
+		stateEvents:         make(chan stateEvent, stateEventQueueSize),
 		state:               StateDisconnected,
 		sliderMoveConsumers: []chan SliderMoveEvent{},
 	}
@@ -140,6 +142,9 @@ func NewSerialIO(deej *Deej, logger *zap.SugaredLogger) (*SerialIO, error) {
 
 	// respond to config changes
 	sio.setupOnConfigReload()
+
+	// the tray and the settings page hear about state changes from this goroutine, never from the supervisor
+	go sio.runStateListeners()
 
 	return sio, nil
 }
@@ -273,6 +278,9 @@ func (sio *SerialIO) connectionParamsChanged() bool {
 // supervise owns the serial connection for its entire lifetime
 func (sio *SerialIO) supervise() {
 	defer close(sio.doneChannel)
+
+	// a bug here must leave a crash log behind instead of making deej vanish without a trace
+	defer sio.deej.recoverFromPanic()
 
 	backoff := sio.backoffInitial
 
@@ -540,10 +548,11 @@ func (sio *SerialIO) setState(state ConnectionState, err error) {
 	consumers := append([]func(ConnectionState, error){}, sio.stateConsumers...)
 	sio.stateLock.Unlock()
 
-	sio.logger.Debugw("Connection state changed", "state", state, "error", err)
+	// info level on purpose: this is what explains a silent controller in a release build's log
+	sio.logger.Infow("Connection state changed", "state", state, "error", err)
 
-	for _, consumer := range consumers {
-		consumer(state, err)
+	if len(consumers) > 0 {
+		sio.queueStateEvent(stateEvent{state: state, err: err, consumers: consumers})
 	}
 }
 
@@ -558,7 +567,7 @@ func (sio *SerialIO) onConnected() {
 	sio.stateLock.Unlock()
 
 	if wasLost {
-		sio.deej.notifier.Notify("Controller reconnected", "deej is connected to your controller again.")
+		sio.notify("Controller reconnected", "deej is connected to your controller again.")
 	}
 }
 
@@ -581,19 +590,19 @@ func (sio *SerialIO) onConnectFailed(err error) {
 
 	switch {
 	case errors.Is(err, errNoControllerFound):
-		sio.deej.notifier.Notify("Can't find your controller!",
+		sio.notify("Can't find your controller!",
 			"Make sure it is plugged in and not used by another program. deej will keep retrying.")
 
 	case errors.Is(err, os.ErrPermission):
-		sio.deej.notifier.Notify(fmt.Sprintf("Can't connect to %s!", comPort),
+		sio.notify(fmt.Sprintf("Can't connect to %s!", comPort),
 			"This serial port is busy, make sure to close any serial monitor or other deej instance. deej will keep retrying.")
 
 	case errors.Is(err, os.ErrNotExist):
-		sio.deej.notifier.Notify(fmt.Sprintf("Can't connect to %s!", comPort),
+		sio.notify(fmt.Sprintf("Can't connect to %s!", comPort),
 			"This serial port doesn't exist. Is the controller plugged in? deej will keep retrying.")
 
 	default:
-		sio.deej.notifier.Notify(fmt.Sprintf("Can't connect to %s!", comPort),
+		sio.notify(fmt.Sprintf("Can't connect to %s!", comPort),
 			"deej will keep retrying. Check deej's logs for more details.")
 	}
 }
@@ -608,7 +617,7 @@ func (sio *SerialIO) onConnectionLost(reason error) {
 	sio.stateLock.Unlock()
 
 	if !alreadyNotified {
-		sio.deej.notifier.Notify("Controller disconnected",
+		sio.notify("Controller disconnected",
 			"deej lost the connection to your controller and will reconnect automatically.")
 	}
 }
