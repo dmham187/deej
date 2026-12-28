@@ -48,3 +48,14 @@ connection_timeout_seconds: 5
 # leave this out to use the pins built into the firmware (5 sliders on GPIO 0 to 4)
 # controller:
 #   pins: [0, 1, 2, 3, 4]
+
+# how a slider position becomes a volume. "linear" applies the position as it is (the default).
+# "log" works like a mixing console fader: the position is a level in dB, so the whole travel of the slider
+# is audible instead of only the lower third. Useful for apps and devices that react linearly (e.g. SteelSeries Sonar)
+# volume_curve: linear
+# how many dB the "log" curve spans from the top to the bottom of the slider (10 to 80, bigger = steeper)
+# volume_curve_range_db: 40
+# a different curve for single sliders (slider number: linear or log)
+# slider_curves:
+#   0: log
+#   1: log
