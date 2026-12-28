@@ -107,7 +107,7 @@ Command-line options: `--config <path>`, `--verbose` / `-v` (log every serial li
 
 ### Settings page
 
-*Settings...* starts a small web server on `127.0.0.1` (random port, secret token) and opens it in your browser. It shows live slider bars and the connection state, and edits mappings, port, noise reduction, autostart and calibration. Saving changes only the lines you changed in `config.yaml`, keeps comments, and writes `config.yaml.bak` the first time. The server stops after 10 minutes without use.
+*Settings...* starts a small web server on `127.0.0.1` (random port, secret token) and opens it in your browser. It shows live slider bars and the connection state, and edits mappings, port, noise reduction, autostart and calibration. The volume curve (linear or logarithmic, with a live dB hint, and a curve per slider) is in the sections **Behaviour** and **Sliders**. Saving changes only the lines you changed in `config.yaml`, keeps comments, and writes `config.yaml.bak` the first time. The server stops after 10 minutes without use.
 
 ### Autostart
 
