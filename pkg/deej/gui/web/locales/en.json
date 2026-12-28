@@ -184,5 +184,8 @@
   "errors.controller_pin_invalid": "{pin} is not a valid pin number.",
   "errors.controller_pin_duplicate": "Pin {pin} is used by another slider already.",
   "errors.controller_pin_not_allowed": "Pin {pin} can not be used for a slider on this controller.",
-  "errors.controller_too_many_pins": "This controller supports at most {max} sliders."
+  "errors.controller_too_many_pins": "This controller supports at most {max} sliders.",
+  "errors.volume_curve_invalid": "Choose the linear or the logarithmic volume curve.",
+  "errors.volume_curve_range_invalid": "The range of the logarithmic curve must be between {min} and {max} dB.",
+  "errors.slider_curve_invalid": "Choose the linear or the logarithmic curve for slider {index}."
 }

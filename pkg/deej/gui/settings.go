@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"sort"
@@ -20,6 +21,36 @@ type Settings struct {
 	ReconnectMaxIntervalSeconds int                 `json:"reconnect_max_interval_seconds"`
 	ConnectionTimeoutSeconds    int                 `json:"connection_timeout_seconds"`
 	Controller                  ControllerSettings  `json:"controller"`
+
+	// the volume curve (ADR-0014): "linear" or "log", how steep "log" is in dB, and a different curve for single
+	// sliders (keyed by the slider index as a string, like SliderMapping). A slider without an entry uses VolumeCurve
+	VolumeCurve        string            `json:"volume_curve"`
+	VolumeCurveRangeDB float64           `json:"volume_curve_range_db"`
+	SliderCurves       map[string]string `json:"slider_curves"`
+}
+
+// UnmarshalJSON lets a request that doesn't know the volume curve settings (no such fields) mean the defaults,
+// like a request without the controller section means the firmware defaults
+func (s *Settings) UnmarshalJSON(data []byte) error {
+	type plain Settings
+
+	p := plain(*s)
+
+	if p.VolumeCurve == "" {
+		p.VolumeCurve = curveLinear
+	}
+
+	if p.VolumeCurveRangeDB == 0 {
+		p.VolumeCurveRangeDB = defaultCurveRangeDB
+	}
+
+	if err := json.Unmarshal(data, &p); err != nil {
+		return err
+	}
+
+	*s = Settings(p)
+
+	return nil
 }
 
 // ControllerSettings is the controller: section of config.yaml (ADR-0012)
@@ -42,6 +73,10 @@ const (
 	keyTimeout       = "connection_timeout_seconds"
 	keyController    = "controller"
 	keyPins          = "pins"
+
+	keyVolumeCurve      = "volume_curve"
+	keyVolumeCurveRange = "volume_curve_range_db"
+	keySliderCurves     = "slider_curves"
 )
 
 // the defaults deej uses for keys that are missing from the file
@@ -51,6 +86,13 @@ const (
 	defaultNoiseReduction = "default"
 	defaultReconnect      = 10
 	defaultTimeout        = 5
+
+	// the same as in pkg/deej/volume_curve.go
+	curveLinear         = "linear"
+	curveLog            = "log"
+	defaultCurveRangeDB = 20.0
+	minCurveRangeDB     = 10.0
+	maxCurveRangeDB     = 80.0
 
 	maxSliderIndex = 255
 	maxTargetLen   = 200
@@ -70,6 +112,9 @@ func DefaultSettings() Settings {
 		ReconnectMaxIntervalSeconds: defaultReconnect,
 		ConnectionTimeoutSeconds:    defaultTimeout,
 		Controller:                  ControllerSettings{Pins: []int{}},
+		VolumeCurve:                 curveLinear,
+		VolumeCurveRangeDB:          defaultCurveRangeDB,
+		SliderCurves:                map[string]string{},
 	}
 }
 
@@ -123,6 +168,10 @@ const (
 	CodePinDuplicate  = "controller_pin_duplicate"
 	CodePinNotAllowed = "controller_pin_not_allowed"
 	CodeTooManyPins   = "controller_too_many_pins"
+
+	CodeCurveInvalid       = "volume_curve_invalid"
+	CodeCurveRangeInvalid  = "volume_curve_range_invalid"
+	CodeSliderCurveInvalid = "slider_curve_invalid"
 )
 
 // AllErrorCodes lists every error code the server can send, so that a test can check the locale has them
@@ -134,6 +183,7 @@ func AllErrorCodes() []string {
 		CodeBadRequest, CodeNotConnected, CodeBusy, CodeInternal, CodeBadHost, CodeBadToken, CodeBadOrigin,
 		CodeNotFound, CodeMethodNotAllowed, CodeCalibrationNA, CodeAutostartFailed, CodeUnsupportedMediaType,
 		CodePinInvalid, CodePinDuplicate, CodePinNotAllowed, CodeTooManyPins,
+		CodeCurveInvalid, CodeCurveRangeInvalid, CodeSliderCurveInvalid,
 	}
 }
 
@@ -141,6 +191,10 @@ func AllErrorCodes() []string {
 var usbIDPattern = regexp.MustCompile(`^[0-9A-Fa-f]{1,8}:([0-9A-Fa-f]{1,8}|\*)$`)
 
 var noiseLevels = []string{"low", "default", "high"}
+
+func validCurve(name string) bool {
+	return name == curveLinear || name == curveLog
+}
 
 // Validate checks the settings with the rules of pkg/deej/config.go and returns normalised settings
 // (trimmed names, "auto" in lower case, no duplicate targets, no empty sliders) plus all problems found.
@@ -279,6 +333,8 @@ func (s Settings) ValidateFor(controller ControllerInfo) (Settings, []FieldError
 		}
 	}
 
+	problems = append(problems, s.validateCurves(&out)...)
+
 	sort.Slice(problems, func(i, j int) bool {
 		if problems[i].Field != problems[j].Field {
 			return problems[i].Field < problems[j].Field
@@ -288,6 +344,73 @@ func (s Settings) ValidateFor(controller ControllerInfo) (Settings, []FieldError
 	})
 
 	return out, problems
+}
+
+// validateCurves checks the volume curve settings with the rules of pkg/deej/volume_curve.go and puts the
+// normalised values (trimmed, lower case names) into out. Unlike deej, which ignores bad values, the page
+// refuses them, so that nothing wrong is ever written
+func (s Settings) validateCurves(out *Settings) []FieldError {
+	var problems []FieldError
+
+	out.SliderCurves = map[string]string{}
+
+	// an empty name is what deej treats as "not set"
+	out.VolumeCurve = strings.ToLower(strings.TrimSpace(s.VolumeCurve))
+	if out.VolumeCurve == "" {
+		out.VolumeCurve = curveLinear
+	}
+
+	if !validCurve(out.VolumeCurve) {
+		problems = append(problems, FieldError{Field: keyVolumeCurve, Code: CodeCurveInvalid,
+			Message: "Choose the linear or the logarithmic volume curve."})
+	}
+
+	// NaN fails both comparisons
+	if !(s.VolumeCurveRangeDB >= minCurveRangeDB && s.VolumeCurveRangeDB <= maxCurveRangeDB) {
+		problems = append(problems, FieldError{Field: keyVolumeCurveRange, Code: CodeCurveRangeInvalid,
+			Message: fmt.Sprintf("The range of the logarithmic curve must be between %g and %g dB.", minCurveRangeDB, maxCurveRangeDB),
+			Params:  map[string]interface{}{"min": minCurveRangeDB, "max": maxCurveRangeDB}})
+	}
+
+	seen := map[int]bool{}
+
+	for key, name := range s.SliderCurves {
+		index, err := strconv.Atoi(strings.TrimSpace(key))
+		field := keySliderCurves + "." + key
+
+		if err != nil || index < 0 || index > maxSliderIndex {
+			problems = append(problems, FieldError{Field: field, Code: CodeSliderIndexInvalid,
+				Message: fmt.Sprintf("%q is not a valid slider number (0..%d).", key, maxSliderIndex),
+				Params:  map[string]interface{}{"value": key, "max": maxSliderIndex}})
+
+			continue
+		}
+
+		field = keySliderCurves + "." + strconv.Itoa(index)
+
+		if seen[index] {
+			problems = append(problems, FieldError{Field: field, Code: CodeSliderIndexDuplicate,
+				Message: fmt.Sprintf("Slider %d is listed more than once.", index),
+				Params:  map[string]interface{}{"index": index}})
+
+			continue
+		}
+
+		seen[index] = true
+		name = strings.ToLower(strings.TrimSpace(name))
+
+		if !validCurve(name) {
+			problems = append(problems, FieldError{Field: field, Code: CodeSliderCurveInvalid,
+				Message: fmt.Sprintf("Choose the linear or the logarithmic curve for slider %d.", index),
+				Params:  map[string]interface{}{"index": index}})
+
+			continue
+		}
+
+		out.SliderCurves[strconv.Itoa(index)] = name
+	}
+
+	return problems
 }
 
 // validatePins applies the rules of the firmware and of pkg/deej/serial_caps.go: 1..max different, non-negative
@@ -405,7 +528,8 @@ func sortedSliderKeys(m map[string][]string) []string {
 func equalSettings(a, b Settings) bool {
 	if a.InvertSliders != b.InvertSliders || a.COMPort != b.COMPort || a.BaudRate != b.BaudRate ||
 		a.NoiseReduction != b.NoiseReduction || a.ReconnectMaxIntervalSeconds != b.ReconnectMaxIntervalSeconds ||
-		a.ConnectionTimeoutSeconds != b.ConnectionTimeoutSeconds {
+		a.ConnectionTimeoutSeconds != b.ConnectionTimeoutSeconds || a.VolumeCurve != b.VolumeCurve ||
+		a.VolumeCurveRangeDB != b.VolumeCurveRangeDB || !equalCurves(a.SliderCurves, b.SliderCurves) {
 		return false
 	}
 
@@ -435,6 +559,20 @@ func equalMappings(a, b map[string][]string) bool {
 	for key, targets := range a {
 		other, ok := b[key]
 		if !ok || !equalStrings(targets, other) {
+			return false
+		}
+	}
+
+	return true
+}
+
+func equalCurves(a, b map[string]string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+
+	for key, name := range a {
+		if other, ok := b[key]; !ok || other != name {
 			return false
 		}
 	}

@@ -205,10 +205,99 @@ func (d *configDoc) settings() Settings {
 
 		case keyController:
 			s.Controller.Pins = controllerPinsFromNode(e.val)
+
+		case keyVolumeCurve:
+			if e.val.Kind == yaml.ScalarNode && e.val.Tag != "!!null" {
+				if name := strings.ToLower(strings.TrimSpace(e.val.Value)); validCurve(name) {
+					s.VolumeCurve = name
+				}
+			}
+
+		case keyVolumeCurveRange:
+			if v, ok := curveRangeFromNode(e.val); ok {
+				s.VolumeCurveRangeDB = v
+			}
+
+		case keySliderCurves:
+			s.SliderCurves = curvesFromNode(e.val)
 		}
 	}
 
 	return s
+}
+
+// curveRangeFromNode reads volume_curve_range_db like loadVolumeCurves in pkg/deej/volume_curve.go: a number
+// from 10 to 80, anything else counts as absent (deej then uses the default)
+func curveRangeFromNode(n *yaml.Node) (float64, bool) {
+	if n.Kind != yaml.ScalarNode || n.Tag == "!!null" {
+		return 0, false
+	}
+
+	text := strings.TrimSpace(n.Value)
+	value := 0.0
+
+	if n.Tag == "!!int" {
+		whole, err := strconv.ParseInt(text, 0, 64)
+		if err != nil {
+			return 0, false
+		}
+
+		value = float64(whole)
+	} else {
+		parsed, err := strconv.ParseFloat(text, 64)
+		if err != nil {
+			return 0, false
+		}
+
+		value = parsed
+	}
+
+	// NaN fails both comparisons
+	if !(value >= minCurveRangeDB && value <= maxCurveRangeDB) {
+		return 0, false
+	}
+
+	return value, true
+}
+
+// curvesFromNode reads slider_curves like loadVolumeCurves: entries with a bad slider number or curve name are
+// ignored. Two keys for the same slider ("1" and "01") are resolved like deej does, the later one in sorted order wins
+func curvesFromNode(n *yaml.Node) map[string]string {
+	out := map[string]string{}
+
+	if n.Kind != yaml.MappingNode {
+		return out
+	}
+
+	values := map[string]*yaml.Node{}
+	keys := []string{}
+
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		key := strings.ToLower(n.Content[i].Value)
+
+		if _, dup := values[key]; !dup {
+			keys = append(keys, key)
+		}
+
+		values[key] = n.Content[i+1]
+	}
+
+	sort.Strings(keys)
+
+	for _, key := range keys {
+		index, err := strconv.Atoi(strings.TrimSpace(key))
+		value := values[key]
+
+		if err != nil || index < 0 || value.Kind != yaml.ScalarNode || value.Tag == "!!null" {
+			continue
+		}
+
+		if name := strings.ToLower(strings.TrimSpace(value.Value)); validCurve(name) {
+			out[strconv.Itoa(index)] = name
+		}
+	}
+
+	return out
 }
 
 // controllerPinsFromNode reads controller.pins the way pkg/deej/config.go does: a list of 1 to 8 different,
@@ -333,6 +422,13 @@ func patchConfig(data []byte, want Settings) (out []byte, changed bool, err erro
 	p.scalar(keyTimeout, strconv.Itoa(want.ConnectionTimeoutSeconds),
 		current.ConnectionTimeoutSeconds != want.ConnectionTimeoutSeconds || fresh)
 	p.controller(current, want)
+
+	// the curve keys are only written when the file doesn't already say the same, also in a new file, so that a
+	// file for the default curve stays free of them
+	p.scalar(keyVolumeCurve, renderScalar(want.VolumeCurve), current.VolumeCurve != want.VolumeCurve)
+	p.scalar(keyVolumeCurveRange, strconv.FormatFloat(want.VolumeCurveRangeDB, 'f', -1, 64),
+		current.VolumeCurveRangeDB != want.VolumeCurveRangeDB)
+	p.sliderCurves(current, want)
 
 	if len(p.edits) == 0 {
 		return data, false, nil
@@ -532,17 +628,49 @@ func (p *patcher) mapping(current, want Settings, fresh bool) {
 		return
 	}
 
-	e, ok := findEntry(p.doc.top, keySliderMapping)
+	p.sliderSection(keySliderMapping, current.SliderMapping, want.SliderMapping, false)
+}
+
+// sliderCurves updates slider_curves, the same way as slider_mapping. No entries means the key goes away
+func (p *patcher) sliderCurves(current, want Settings) {
+	if equalCurves(current.SliderCurves, want.SliderCurves) {
+		return
+	}
+
+	asLists := func(curves map[string]string) map[string][]string {
+		out := map[string][]string{}
+		for key, name := range curves {
+			out[key] = []string{name}
+		}
+
+		return out
+	}
+
+	p.sliderSection(keySliderCurves, asLists(current.SliderCurves), asLists(want.SliderCurves), true)
+}
+
+// sliderSection updates a section of the file whose keys are slider numbers, entry by entry. With
+// dropWhenEmpty the whole section is removed when nothing is left, otherwise it becomes "key: {}"
+func (p *patcher) sliderSection(sectionKey string, currentMap, wantMap map[string][]string, dropWhenEmpty bool) {
+	e, ok := findEntry(p.doc.top, sectionKey)
 	if !ok {
-		p.appendAtEnd(renderMappingBlock(want.SliderMapping))
+		if len(wantMap) > 0 || !dropWhenEmpty {
+			p.appendAtEnd(renderMappingBlock(sectionKey, wantMap))
+		}
+
+		return
+	}
+
+	if len(wantMap) == 0 && dropWhenEmpty {
+		p.add(e.start, e.end, nil)
 		return
 	}
 
 	// patch slider by slider if there is a block mapping to patch, otherwise write the whole thing
 	if e.val.Kind != yaml.MappingNode || e.val.Style&yaml.FlowStyle != 0 || len(e.val.Content) == 0 ||
-		len(want.SliderMapping) == 0 {
+		len(wantMap) == 0 {
 
-		p.add(e.start, e.end, withLineComment(renderMappingBlock(want.SliderMapping), entryComment(e)))
+		p.add(e.start, e.end, withLineComment(renderMappingBlock(sectionKey, wantMap), entryComment(e)))
 		return
 	}
 
@@ -556,8 +684,8 @@ func (p *patcher) mapping(current, want Settings, fresh bool) {
 		}
 	}
 
-	for _, key := range sortedSliderKeys(current.SliderMapping) {
-		if _, stays := want.SliderMapping[key]; !stays {
+	for _, key := range sortedSliderKeys(currentMap) {
+		if _, stays := wantMap[key]; !stays {
 			index, _ := strconv.Atoi(key)
 			if s, ok := byIndex[index]; ok {
 				p.add(s.start, s.end, nil)
@@ -565,17 +693,17 @@ func (p *patcher) mapping(current, want Settings, fresh bool) {
 		}
 	}
 
-	for _, key := range sortedSliderKeys(want.SliderMapping) {
-		targets := want.SliderMapping[key]
+	for _, key := range sortedSliderKeys(wantMap) {
+		targets := wantMap[key]
 		index, _ := strconv.Atoi(key)
 
 		old, exists := byIndex[index]
-		if exists && equalStrings(current.SliderMapping[key], targets) {
+		if exists && equalStrings(currentMap[key], targets) {
 			continue
 		}
 
 		if exists {
-			p.add(old.start, old.end, withLineComment(renderSlider(indent, key, targets, old.val), entryComment(old)))
+			p.add(old.start, old.end, withLineComment(renderSlider(indent, key, targets, oldNode(old.val, dropWhenEmpty)), entryComment(old)))
 			continue
 		}
 
@@ -625,12 +753,21 @@ func renderSlider(indent string, key string, targets []string, old *yaml.Node) [
 	return lines
 }
 
-func renderMappingBlock(m map[string][]string) []string {
-	if len(m) == 0 {
-		return []string{keySliderMapping + ": {}"}
+// oldNode is the existing value node whose list style renderSlider keeps. Scalar-only sections have none
+func oldNode(n *yaml.Node, scalarOnly bool) *yaml.Node {
+	if scalarOnly {
+		return nil
 	}
 
-	lines := []string{keySliderMapping + ":"}
+	return n
+}
+
+func renderMappingBlock(sectionKey string, m map[string][]string) []string {
+	if len(m) == 0 {
+		return []string{sectionKey + ": {}"}
+	}
+
+	lines := []string{sectionKey + ":"}
 	for _, key := range sortedSliderKeys(m) {
 		lines = append(lines, renderSlider("  ", key, m[key], nil)...)
 	}

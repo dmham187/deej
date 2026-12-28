@@ -9,6 +9,7 @@
 package main
 
 import (
+	"bytes"
 	"flag"
 	"fmt"
 	"io/ioutil"
@@ -16,6 +17,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"go.uber.org/zap"
@@ -30,6 +32,7 @@ func main() {
 	sliders := flag.Int("sliders", 4, "number of simulated sliders")
 	offline := flag.Bool("offline", false, "start without a connected controller")
 	linux := flag.Bool("linux", false, "pretend to run on Linux (no system sounds, no devices)")
+	plainCurve := flag.Bool("plain-curve", false, "leave the volume curve keys out of the config (the default curve)")
 	legacy := flag.Bool("legacy", false, "simulate a controller with an older firmware that has no settings support")
 	flag.Parse()
 
@@ -45,6 +48,18 @@ func main() {
 	data, err := ioutil.ReadFile(*example)
 	if err != nil {
 		fail(fmt.Errorf("read %s (run this from the repository root, or pass -example): %w", *example, err))
+	}
+
+	// the demo starts with a logarithmic curve, a fractional range and one slider that overrides it, so that the
+	// page has something to show. -plain-curve starts like a config file that never heard of the curve
+	if !*plainCurve {
+		extra := "\nvolume_curve: log  # demo\nvolume_curve_range_db: 32.5\nslider_curves:\n  1: linear\n"
+
+		if bytes.Contains(data, []byte("\r\n")) {
+			extra = strings.ReplaceAll(extra, "\n", "\r\n")
+		}
+
+		data = append(data, []byte(extra)...)
 	}
 
 	if err := ioutil.WriteFile(configPath, data, 0644); err != nil {
