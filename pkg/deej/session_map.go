@@ -246,6 +246,9 @@ func (m *sessionMap) handleSliderMoveEvent(event SliderMoveEvent) {
 	targetFound := false
 	adjustmentFailed := false
 
+	// the slider position goes through the volume curve of this slider (ADR-0014)
+	volume := m.deej.config.volumeFor(event.SliderID, event.PercentValue)
+
 	// for each possible target for this slider...
 	for _, target := range targets {
 
@@ -268,8 +271,8 @@ func (m *sessionMap) handleSliderMoveEvent(event SliderMoveEvent) {
 
 			// iterate all matching sessions and adjust the volume of each one
 			for _, session := range sessions {
-				if session.GetVolume() != event.PercentValue {
-					if err := session.SetVolume(event.PercentValue); err != nil {
+				if session.GetVolume() != volume {
+					if err := session.SetVolume(volume); err != nil {
 						m.logger.Warnw("Failed to set target session volume", "error", err)
 						adjustmentFailed = true
 					}

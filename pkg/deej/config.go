@@ -44,6 +44,12 @@ type CanonicalConfig struct {
 	// (or invalid) and the firmware uses its built-in defaults
 	ControllerPins []int
 
+	// how slider positions become volumes (ADR-0014): the curve for all sliders, how many dB the "log" curve
+	// spans, and curves for single sliders
+	VolumeCurve        string
+	VolumeCurveRangeDB float64
+	SliderCurves       map[int]string
+
 	// true if controller.pins is set but not a usable list. The client then leaves the controller's pins alone,
 	// instead of treating a typo like an absent section and sending the firmware defaults
 	ControllerPinsInvalid bool
@@ -79,6 +85,9 @@ const (
 	configKeyReconnectMaxSeconds = "reconnect_max_interval_seconds"
 	configKeyConnectionTimeout   = "connection_timeout_seconds"
 	configKeyControllerPins      = "controller.pins"
+	configKeyVolumeCurve         = "volume_curve"
+	configKeyVolumeCurveRange    = "volume_curve_range_db"
+	configKeySliderCurves        = "slider_curves"
 
 	defaultCOMPort  = autoPortName
 	defaultBaudRate = 9600
@@ -407,6 +416,8 @@ func (cc *CanonicalConfig) populateFromVipers() error {
 	}
 
 	cc.ConnectionTimeout = time.Duration(connectionTimeoutSeconds) * time.Second
+
+	cc.loadVolumeCurves()
 
 	cc.ControllerPins = cc.controllerPinsFromConfig()
 	cc.ControllerPinsInvalid = cc.ControllerPins == nil && cc.userConfig.IsSet(configKeyControllerPins)
