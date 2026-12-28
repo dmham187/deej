@@ -21,7 +21,7 @@ const (
 	// the slider position is a level in dB, like on a mixing console: the top is 0 dB, the bottom is silent
 	curveLog = "log"
 
-	defaultCurveRangeDB = 40.0
+	defaultCurveRangeDB = 20.0
 	minCurveRangeDB     = 10.0
 	maxCurveRangeDB     = 80.0
 )

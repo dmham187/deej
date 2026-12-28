@@ -54,7 +54,7 @@ connection_timeout_seconds: 5
 # is audible instead of only the lower third. Useful for apps and devices that react linearly (e.g. SteelSeries Sonar)
 # volume_curve: linear
 # how many dB the "log" curve spans from the top to the bottom of the slider (10 to 80, bigger = steeper)
-# volume_curve_range_db: 40
+# volume_curve_range_db: 20
 # a different curve for single sliders (slider number: linear or log)
 # slider_curves:
 #   0: log

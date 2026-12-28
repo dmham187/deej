@@ -141,7 +141,7 @@ noise_reduction: default
 | `reconnect_max_interval_seconds` | Longest pause between reconnect attempts | `10` |
 | `connection_timeout_seconds` | Renew the connection if the controller sends nothing for this long. `0` turns it off | `5` |
 | `volume_curve` | How slider positions become volumes: `linear` (as is) or `log` (like a mixing console fader, the whole travel is audible) | `linear` |
-| `volume_curve_range_db` | How many dB the `log` curve spans from top to bottom (10 to 80, bigger is steeper) | `40` |
+| `volume_curve_range_db` | How many dB the `log` curve spans from top to bottom (10 to 80, bigger is steeper) | `20` |
 | `slider_curves` | A curve for single sliders, e.g. `0: log` | none |
 | `usb_ids` | USB `VID:PID` list for auto detection (`*` accepts any product). Without it deej uses a built-in list: Espressif, CP210x, CH340, FTDI, Arduino | built-in |
 | `controller.pins` | GPIO numbers of the sliders, slider 0 first (the length is the slider count). Needs firmware 0.3.0 or newer, see [Firmware](#choosing-the-slider-pins-from-deej) | firmware defaults |

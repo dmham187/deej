@@ -1,6 +1,6 @@
 # ADR-0014: Lautstärkekurve zwischen Slider und Windows
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Datum:** 2026-12-28
 - **Betrifft:** `pkg/deej/volume_curve.go`, `session_map.go`, `config.go`
 
@@ -23,7 +23,7 @@ Eine Kurve zwischen dem Slider und dem Aufruf an Windows (`handleSliderMoveEvent
 - `volume_curve: linear` (Standard): wie bisher.
 - `volume_curve: log`: Die Sliderstellung ist ein Pegel in dB wie beim Mischpult-Fader. Oben 0 dB, unten stumm.
   `gain = (10^((x−1)·R/20) − 10^(−R/20)) / (1 − 10^(−R/20))` mit dem Bereich `R` aus
-  `volume_curve_range_db` (Standard 40, erlaubt 10 bis 80). Die Mitte liegt bei etwa −21 dB.
+  `volume_curve_range_db` (Standard 20, erlaubt 10 bis 80). Bei 20 dB liegt die Mitte bei etwa −12 dB.
 - `slider_curves: {<nr>: linear|log}` überschreibt die Kurve für einzelne Slider, weil nicht jedes Ziel
   gleich reagiert (Master oder manche Apps passen eventuell schon).
 - Ungültige Werte werden gemeldet und durch den Standard ersetzt, ein Tippfehler stoppt deej nicht.
@@ -42,7 +42,7 @@ Kalibrierung und die Rauschunterdrückung arbeiten weiter mit der Sliderstellung
 
 ## Offene Fragen
 
-- Welcher Bereich passt zu Sonar (Vorschlag 40 dB, Probieren mit 30 bis 50)?
+- ~~Welcher Bereich passt zu Sonar?~~ Beantwortet durch Hören: 40 dB war in der Mitte zu leise (−21 dB), 20 dB passt (Mitte etwa −12 dB, grob „halb so laut“).
 - Soll die Einstellungsseite eine Kurve pro Slider anbieten?
 - Soll eine Messung nachgeholt werden (Sinus über Sonar, Pegel am Kopfhörer-Loopback)?
 
