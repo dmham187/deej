@@ -173,6 +173,29 @@
       <span class="field-error" id="err-noise_reduction" role="alert"></span>
     </label>
 
+    <label class="field mt8">
+      <span class="name" data-i18n="behaviour.curve"></span>
+      <select id="curve" class="narrow-wide">
+        <option value="linear" data-i18n="behaviour.curve_linear"></option>
+        <option value="log" data-i18n="behaviour.curve_log"></option>
+      </select>
+      <span class="muted small" data-i18n="behaviour.curve_hint"></span>
+      <span class="field-error" id="err-volume_curve" role="alert"></span>
+    </label>
+
+    <label class="field" id="curve-range-field" hidden>
+      <span class="name" data-i18n="behaviour.curve_range"></span>
+      <input type="number" id="curve-range" min="10" max="80" step="1" inputmode="decimal" class="narrow">
+      <span class="muted small" data-i18n="behaviour.curve_range_hint"></span>
+      <span class="field-error" id="err-volume_curve_range_db" role="alert"></span>
+    </label>
+
+    <div class="curve-preview" id="curve-preview" aria-live="polite" hidden>
+      <span class="curve-preview-title" id="curve-preview-title"></span>
+      <ul id="curve-preview-list"></ul>
+      <span class="muted small" id="curve-preview-note"></span>
+    </div>
+
     <label class="switch">
       <input type="checkbox" id="autostart">
       <span><span data-i18n="behaviour.autostart"></span><span class="hint" data-i18n="behaviour.autostart_hint"></span></span>

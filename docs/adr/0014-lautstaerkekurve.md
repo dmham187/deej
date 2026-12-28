@@ -34,8 +34,6 @@ Kalibrierung und die Rauschunterdrückung arbeiten weiter mit der Sliderstellung
 ## Konsequenzen
 
 - Positiv: Der ganze Weg des Sliders ist hörbar; die Steilheit lässt sich einstellen.
-- Negativ: Die Einstellungsseite kennt die Kurve noch nicht, sie wird nur in `config.yaml` gesetzt
-  (die Seite kann Schlüssel, die sie nicht kennt, unverändert lassen).
 - Die Anzeige des Windows-Lautstärkereglers stimmt bei `log` nicht mit der Sliderstellung überein.
 - `GetVolume()` liefert auf zwei Stellen gerundete Werte, der Vergleich mit dem berechneten Wert schlägt bei
   `log` fast immer fehl. Folge ist nur, dass bei jeder Bewegung gesetzt wird.
@@ -43,7 +41,7 @@ Kalibrierung und die Rauschunterdrückung arbeiten weiter mit der Sliderstellung
 ## Offene Fragen
 
 - ~~Welcher Bereich passt zu Sonar?~~ Beantwortet durch Hören: 40 dB war in der Mitte zu leise (−21 dB), 20 dB passt (Mitte etwa −12 dB, grob „halb so laut“).
-- Soll die Einstellungsseite eine Kurve pro Slider anbieten?
+- ~~Soll die Einstellungsseite eine Kurve pro Slider anbieten?~~ Ja, siehe Ergänzung.
 - Soll eine Messung nachgeholt werden (Sinus über Sonar, Pegel am Kopfhörer-Loopback)?
 
 ## Akzeptanzkriterien
@@ -51,3 +49,32 @@ Kalibrierung und die Rauschunterdrückung arbeiten weiter mit der Sliderstellung
 - [ ] Mit `volume_curve: log` ändert sich die Lautstärke eines Sonar-Reglers über den ganzen Sliderweg hörbar.
 - [ ] `linear` verhält sich wie bisher.
 - [ ] Ungültige Werte in der Config werden gemeldet, deej läuft weiter.
+
+## Ergänzung: Kurve auf der Einstellungsseite
+
+Die Einstellungsseite (`pkg/deej/gui`) kennt die Kurve jetzt und schreibt `volume_curve`, `volume_curve_range_db` und
+`slider_curves` mit denselben Garantien wie die übrigen Schlüssel (Kommentare, Zeilenenden und unberührte Zeilen
+bleiben, ein unveränderter Speichervorgang schreibt nichts).
+
+- **Wo:** Karte „Behaviour“: Auswahl *Volume curve* (Linear / Logarithmic) und, nur bei Logarithmic, der Bereich in dB
+  (10 bis 80, Schritt 1 in der Eingabe; Kommastellen wie 32,5 aus der Datei bleiben erhalten). Karte „Sliders“: pro
+  Slider eine Auswahl *Curve* mit „Use default (…)“, „Linear“, „Logarithmic“. „Use default“ löscht den Eintrag in
+  `slider_curves`, der letzte Eintrag entfernt den ganzen Schlüssel.
+- **Live-Hinweis:** Die Seite rechnet im Browser mit derselben Formel wie der Client (`gain = (10^((x−1)·R/20) −
+  10^(−R/20)) / (1 − 10^(−R/20))`, bei `linear` `gain = x`) und zeigt dB bei 25 %, 50 % und 75 % der Sliderstellung. Die
+  Angabe „etwa N % so laut“ ist die Faustregel „10 dB weniger klingt halb so laut“, also `2^(dB/10)`. Die Formel steht
+  als Kommentar in `app.js` und muss mit `pkg/deej/volume_curve.go` übereinstimmen; ein JS-Test gibt es nicht (kein
+  JS-Testaufbau im Repository).
+- **Standardwerte werden nicht geschrieben:** Fehlt ein Schlüssel in der Datei und die Seite zeigt den Standard (`linear`,
+  20, keine Einträge), bleibt die Datei, wie sie ist, auch bei einer neuen Datei. Geschrieben wird nur, wenn der Wert vom
+  abweicht, was die Datei effektiv sagt. Steht ein Schlüssel in der Datei, wird er auch auf den Standard zurückgesetzt
+  geschrieben (sonst bliebe der alte Wert).
+- **Lesen wie der Client:** Namen ohne Rücksicht auf Groß-/Kleinschreibung, geschrieben wird klein. Ungültige Werte in
+  der Datei (unbekannter Name, Bereich außerhalb 10 bis 80, Slidernummer keine Zahl) zeigt die Seite als Standard bzw.
+  ignoriert sie wie `loadVolumeCurves`; sie bleiben unverändert, bis der Nutzer den Wert ändert. Die Seite selbst lehnt
+  ungültige Eingaben beim Speichern ab (Fehlercodes `volume_curve_invalid`, `volume_curve_range_invalid`,
+  `slider_curve_invalid`), statt sie zu ersetzen.
+- **Wo der ADR schwieg:** (1) `slider_curves` für Slider ohne Zuordnung bleiben erhalten und werden nicht angezeigt, die
+  Seite zeigt Karten nur für zugeordnete bzw. erkannte Slider. (2) Slidernummern gelten wie bei `slider_mapping` bis 255.
+  (3) Ein Request ohne die neuen Felder (älterer Client) bedeutet Standardwerte. (4) Die Anzeige zeigt die Kurve des
+  Standards, nicht die der einzelnen Slider.

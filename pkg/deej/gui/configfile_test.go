@@ -1,7 +1,9 @@
 package gui
 
 import (
+	"encoding/json"
 	"io/ioutil"
+	"math"
 	"strings"
 	"testing"
 
@@ -375,5 +377,395 @@ func TestPatchDoesNotTouchUnknownContent(t *testing.T) {
 		if !strings.Contains(out, keep) {
 			t.Errorf("lost %q:\n%s", keep, out)
 		}
+	}
+}
+
+// ---- volume curve (ADR-0014) ----
+
+// viperCurves reads the curve keys with viper the way pkg/deej/volume_curve.go does
+func viperCurves(t *testing.T, content string) (curve string, rangeDB float64, slidersCurves map[string]string) {
+	t.Helper()
+
+	v := viper.New()
+	v.SetConfigType("yaml")
+
+	if err := v.ReadConfig(strings.NewReader(content)); err != nil {
+		t.Fatalf("viper can't read the patched file: %v\n%s", err, content)
+	}
+
+	return strings.ToLower(strings.TrimSpace(v.GetString("volume_curve"))), v.GetFloat64("volume_curve_range_db"),
+		v.GetStringMapString("slider_curves")
+}
+
+func settingsOf(t *testing.T, content string) Settings {
+	t.Helper()
+
+	doc, err := parseConfigDoc([]byte(content))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return doc.settings()
+}
+
+func TestCurveDefaultsFromExampleAndEmptyFile(t *testing.T) {
+	for name, in := range map[string]string{"example": readExample(t), "empty": "", "only comments": "# nothing\n"} {
+		s := settingsOf(t, in)
+
+		if s.VolumeCurve != "linear" || s.VolumeCurveRangeDB != 20 || s.SliderCurves == nil || len(s.SliderCurves) != 0 {
+			t.Errorf("%s: unexpected defaults: %q %v %v", name, s.VolumeCurve, s.VolumeCurveRangeDB, s.SliderCurves)
+		}
+	}
+}
+
+func TestPatchDefaultCurveWritesNothing(t *testing.T) {
+	in := readExample(t)
+
+	// the page sends the defaults for keys that are absent: nothing to write
+	out, changed := mustPatch(t, in, func(s *Settings) {
+		s.VolumeCurve = "linear"
+		s.VolumeCurveRangeDB = 20
+		s.SliderCurves = map[string]string{}
+	})
+
+	if changed || out != in {
+		t.Errorf("default curve settings must not be written (changed=%v)", changed)
+	}
+
+	// not even into a new file
+	data, changed, err := patchConfig(nil, DefaultSettings())
+	if err != nil || !changed {
+		t.Fatalf("new file: %v %v", changed, err)
+	}
+
+	if strings.Contains(string(data), "curve") {
+		t.Errorf("a new file with the defaults must not mention the curve:\n%s", data)
+	}
+}
+
+func TestPatchCurveAppendsAbsentKeys(t *testing.T) {
+	in := "slider_mapping:\n  0: master\n\n# trailing comment\ninvert_sliders: false\n"
+
+	out, changed := mustPatch(t, in, func(s *Settings) {
+		s.VolumeCurve = "log"
+		s.VolumeCurveRangeDB = 32.5
+		s.SliderCurves = map[string]string{"1": "linear", "0": "log"}
+	})
+
+	if !changed {
+		t.Fatal("expected a change")
+	}
+
+	want := in + "volume_curve: log\nvolume_curve_range_db: 32.5\nslider_curves:\n  0: log\n  1: linear\n"
+	if out != want {
+		t.Errorf("got:\n%s\nwant:\n%s", out, want)
+	}
+
+	curve, rangeDB, sliders := viperCurves(t, out)
+	if curve != "log" || rangeDB != 32.5 || sliders["0"] != "log" || sliders["1"] != "linear" || len(sliders) != 2 {
+		t.Errorf("viper reads %q %v %v", curve, rangeDB, sliders)
+	}
+
+	// only the curve, only a range, only one slider: each adds just its own key
+	out, _ = mustPatch(t, in, func(s *Settings) { s.VolumeCurve = "log" })
+	if out != in+"volume_curve: log\n" {
+		t.Errorf("only the curve:\n%s", out)
+	}
+
+	out, _ = mustPatch(t, in, func(s *Settings) { s.VolumeCurveRangeDB = 40 })
+	if out != in+"volume_curve_range_db: 40\n" {
+		t.Errorf("only the range:\n%s", out)
+	}
+
+	out, _ = mustPatch(t, in, func(s *Settings) { s.SliderCurves = map[string]string{"2": "log"} })
+	if out != in+"slider_curves:\n  2: log\n" {
+		t.Errorf("only a slider:\n%s", out)
+	}
+}
+
+func TestPatchCurveKeepsCommentsAndLineEndings(t *testing.T) {
+	in := "# how it sounds\r\nvolume_curve: linear  # my choice\r\n\r\n# range\r\nvolume_curve_range_db: 20 # steep\r\ninvert_sliders: false"
+
+	out, changed := mustPatch(t, in, func(s *Settings) {
+		s.VolumeCurve = "log"
+		s.VolumeCurveRangeDB = 24
+	})
+
+	want := "# how it sounds\r\nvolume_curve: log  # my choice\r\n\r\n# range\r\nvolume_curve_range_db: 24 # steep\r\ninvert_sliders: false"
+	if !changed || out != want {
+		t.Errorf("changed=%v got:\n%q\nwant:\n%q", changed, out, want)
+	}
+
+	// an appended key in a CRLF file without a final line ending
+	out, _ = mustPatch(t, "invert_sliders: false", func(s *Settings) { s.VolumeCurve = "log" })
+	if out != "invert_sliders: false\nvolume_curve: log" {
+		t.Errorf("no final newline: %q", out)
+	}
+
+	out, _ = mustPatch(t, "invert_sliders: false\r\ncom_port: auto\r\n", func(s *Settings) {
+		s.VolumeCurve = "log"
+		s.SliderCurves = map[string]string{"0": "log"}
+	})
+
+	if out != "invert_sliders: false\r\ncom_port: auto\r\nvolume_curve: log\r\nslider_curves:\r\n  0: log\r\n" {
+		t.Errorf("CRLF: %q", out)
+	}
+}
+
+func TestPatchCurveBackToLinearAndFractionalRange(t *testing.T) {
+	in := "volume_curve: log\nvolume_curve_range_db: 32.5\nbaud_rate: 9600\n"
+
+	s := settingsOf(t, in)
+	if s.VolumeCurve != "log" || s.VolumeCurveRangeDB != 32.5 {
+		t.Fatalf("read %q %v", s.VolumeCurve, s.VolumeCurveRangeDB)
+	}
+
+	// unchanged save
+	if out, changed := mustPatch(t, in, func(*Settings) {}); changed || out != in {
+		t.Error("an unchanged save must not write")
+	}
+
+	// the key is there, so the default is written explicitly (the file would say something else otherwise)
+	out, _ := mustPatch(t, in, func(s *Settings) {
+		s.VolumeCurve = "linear"
+		s.VolumeCurveRangeDB = 20
+	})
+
+	if out != "volume_curve: linear\nvolume_curve_range_db: 20\nbaud_rate: 9600\n" {
+		t.Errorf("got:\n%s", out)
+	}
+
+	out, _ = mustPatch(t, in, func(s *Settings) { s.VolumeCurveRangeDB = 12.25 })
+	if out != "volume_curve: log\nvolume_curve_range_db: 12.25\nbaud_rate: 9600\n" {
+		t.Errorf("got:\n%s", out)
+	}
+}
+
+func TestPatchSliderCurves(t *testing.T) {
+	in := "slider_mapping:\n  0: master\ninvert_sliders: false\n" +
+		"# per slider\nslider_curves:\n  0: log  # sonar\n  # the others are fine\n  3: Linear\n\nbaud_rate: 9600\n"
+
+	s := settingsOf(t, in)
+	if len(s.SliderCurves) != 2 || s.SliderCurves["0"] != "log" || s.SliderCurves["3"] != "linear" {
+		t.Fatalf("read %v", s.SliderCurves)
+	}
+
+	if out, changed := mustPatch(t, in, func(*Settings) {}); changed || out != in {
+		t.Error("an unchanged save must not write")
+	}
+
+	// change one in place (comment kept), add one in order, delete one
+	out, _ := mustPatch(t, in, func(s *Settings) {
+		s.SliderCurves["0"] = "linear"
+		s.SliderCurves["1"] = "log"
+	})
+
+	want := strings.Replace(in, "  0: log  # sonar\n", "  0: linear  # sonar\n  1: log\n", 1)
+	if out != want {
+		t.Errorf("change+add:\n%s\nwant:\n%s", out, want)
+	}
+
+	out, _ = mustPatch(t, in, func(s *Settings) { delete(s.SliderCurves, "3") })
+	if out != strings.Replace(in, "  3: Linear\n", "", 1) {
+		t.Errorf("delete:\n%s", out)
+	}
+
+	// the last entry goes: the whole key goes
+	out, _ = mustPatch(t, in, func(s *Settings) { s.SliderCurves = map[string]string{} })
+	if out != strings.Replace(in, "slider_curves:\n  0: log  # sonar\n  # the others are fine\n  3: Linear\n", "", 1) {
+		t.Errorf("remove all:\n%s", out)
+	}
+
+	if _, _, sliders := viperCurves(t, out); len(sliders) != 0 {
+		t.Errorf("viper still reads %v", sliders)
+	}
+
+	// a slider card setting "use default" for the only entry
+	single := "slider_curves:\n  2: log\n"
+	out, _ = mustPatch(t, single, func(s *Settings) { s.SliderCurves = map[string]string{} })
+
+	if out != "" {
+		t.Errorf("the only entry: %q", out)
+	}
+
+	// an upper case value is read as log and left alone
+	if out, changed := mustPatch(t, "slider_curves:\n  1: LOG\n", func(*Settings) {}); changed || out != "slider_curves:\n  1: LOG\n" {
+		t.Errorf("upper case value: %q", out)
+	}
+
+	// ... but written lower case when the user changes that slider
+	out, _ = mustPatch(t, "slider_curves:\n  1: LOG\n", func(s *Settings) { s.SliderCurves["1"] = "linear" })
+	if out != "slider_curves:\n  1: linear\n" {
+		t.Errorf("changing an upper case value: %q", out)
+	}
+}
+
+func TestPatchSliderCurvesFlowAndEmptyStyles(t *testing.T) {
+	out, _ := mustPatch(t, "slider_curves: {0: log, 2: linear}  # flow\nbaud_rate: 9600\n", func(s *Settings) {
+		s.SliderCurves["1"] = "log"
+	})
+
+	if out != "slider_curves:  # flow\n  0: log\n  1: log\n  2: linear\nbaud_rate: 9600\n" {
+		t.Errorf("flow mapping:\n%s", out)
+	}
+
+	out, _ = mustPatch(t, "slider_curves: {}\nbaud_rate: 9600\n", func(s *Settings) { s.SliderCurves["4"] = "log" })
+	if out != "slider_curves:\n  4: log\nbaud_rate: 9600\n" {
+		t.Errorf("empty flow mapping:\n%s", out)
+	}
+
+	out, _ = mustPatch(t, "slider_curves:\nbaud_rate: 9600\n", func(s *Settings) { s.SliderCurves["4"] = "log" })
+	if out != "slider_curves:\n  4: log\nbaud_rate: 9600\n" {
+		t.Errorf("null mapping:\n%s", out)
+	}
+
+	out, _ = mustPatch(t, "slider_curves: {0: log}\nbaud_rate: 9600\n", func(s *Settings) { s.SliderCurves = map[string]string{} })
+	if out != "baud_rate: 9600\n" {
+		t.Errorf("clearing a flow mapping:\n%s", out)
+	}
+}
+
+func TestPatchInvalidCurveValuesInTheFile(t *testing.T) {
+	in := "volume_curve: logarithmic\nvolume_curve_range_db: 500\nslider_curves:\n  0: sine\n  x: log\n  1: log\n  -2: log\n"
+
+	s := settingsOf(t, in)
+	if s.VolumeCurve != "linear" || s.VolumeCurveRangeDB != 20 || len(s.SliderCurves) != 1 || s.SliderCurves["1"] != "log" {
+		t.Fatalf("invalid values must read as defaults and be ignored: %q %v %v", s.VolumeCurve, s.VolumeCurveRangeDB, s.SliderCurves)
+	}
+
+	// the page shows the defaults and the user doesn't touch them: the file stays as it is
+	if out, changed := mustPatch(t, in, func(*Settings) {}); changed || out != in {
+		t.Errorf("an unchanged save must not repair the file: %q", out)
+	}
+
+	// the user changes them: overwritten
+	out, _ := mustPatch(t, in, func(s *Settings) {
+		s.VolumeCurve = "log"
+		s.VolumeCurveRangeDB = 30
+		s.SliderCurves["0"] = "log"
+	})
+
+	if out != "volume_curve: log\nvolume_curve_range_db: 30\nslider_curves:\n  0: log\n  x: log\n  1: log\n  -2: log\n" {
+		t.Errorf("got:\n%s", out)
+	}
+
+	curve, rangeDB, _ := viperCurves(t, out)
+	if curve != "log" || rangeDB != 30 {
+		t.Errorf("viper reads %q %v", curve, rangeDB)
+	}
+
+	// the range alone, as text or null
+	for _, bad := range []string{"volume_curve_range_db: abc\n", "volume_curve_range_db:\n", "volume_curve_range_db: 9.9\n", "volume_curve_range_db: .nan\n"} {
+		if got := settingsOf(t, bad).VolumeCurveRangeDB; got != 20 {
+			t.Errorf("%q reads as %v", bad, got)
+		}
+	}
+
+	for text, want := range map[string]float64{"volume_curve_range_db: 10\n": 10, "volume_curve_range_db: '45'\n": 45, "volume_curve_range_db: 80.0\n": 80} {
+		if got := settingsOf(t, text).VolumeCurveRangeDB; got != want {
+			t.Errorf("%q reads as %v, want %v", text, got, want)
+		}
+	}
+
+	// a curve key without a value counts as absent
+	if settingsOf(t, "volume_curve:\n").VolumeCurve != "linear" || settingsOf(t, "volume_curve: LOG\n").VolumeCurve != "log" {
+		t.Error("curve name reading")
+	}
+}
+
+func TestPatchCurveReadsLikeDeej(t *testing.T) {
+	in := "volume_curve: Log\nvolume_curve_range_db: 35\nslider_curves:\n  1: log\n  \"3\": linear\n  02: LOG\n"
+
+	s := settingsOf(t, in)
+	curve, rangeDB, sliders := viperCurves(t, in)
+
+	if curve != s.VolumeCurve || rangeDB != s.VolumeCurveRangeDB {
+		t.Errorf("page %q %v, deej %q %v", s.VolumeCurve, s.VolumeCurveRangeDB, curve, rangeDB)
+	}
+
+	if len(s.SliderCurves) != 3 || s.SliderCurves["2"] != "log" || s.SliderCurves["3"] != "linear" || len(sliders) != 3 {
+		t.Errorf("page %v, deej %v", s.SliderCurves, sliders)
+	}
+}
+
+func TestValidateCurves(t *testing.T) {
+	good := DefaultSettings()
+	good.VolumeCurve = "  LOG "
+	good.VolumeCurveRangeDB = 32.5
+	good.SliderCurves = map[string]string{" 1": "Linear", "3": "LOG"}
+
+	out, problems := good.Validate()
+	if len(problems) != 0 || out.VolumeCurve != "log" || out.SliderCurves["1"] != "linear" || out.SliderCurves["3"] != "log" ||
+		out.VolumeCurveRangeDB != 32.5 {
+
+		t.Fatalf("good settings: %+v %+v", out, problems)
+	}
+
+	// an empty name counts as the default, like deej
+	empty := DefaultSettings()
+	empty.VolumeCurve = ""
+
+	if out, problems := empty.Validate(); len(problems) != 0 || out.VolumeCurve != "linear" {
+		t.Errorf("empty name: %+v %+v", out.VolumeCurve, problems)
+	}
+
+	bad := DefaultSettings()
+	bad.VolumeCurve = "exp"
+	bad.VolumeCurveRangeDB = 9
+	bad.SliderCurves = map[string]string{"x": "log", "1": "sine", "02": "log", "2": "linear", "-1": "log"}
+
+	_, problems = bad.Validate()
+
+	got := map[string]string{}
+	for _, p := range problems {
+		got[p.Field+"|"+p.Code] = p.Message
+	}
+
+	for _, key := range []string{
+		"volume_curve|volume_curve_invalid", "volume_curve_range_db|volume_curve_range_invalid",
+		"slider_curves.x|slider_index_invalid", "slider_curves.-1|slider_index_invalid",
+		"slider_curves.1|slider_curve_invalid", "slider_curves.2|slider_index_duplicate",
+	} {
+		if _, ok := got[key]; !ok {
+			t.Errorf("missing problem %s in %v", key, got)
+		}
+	}
+
+	for _, rangeDB := range []float64{0, 9.99, 80.01, math.NaN(), math.Inf(1)} {
+		s := DefaultSettings()
+		s.VolumeCurveRangeDB = rangeDB
+
+		if _, problems := s.Validate(); len(problems) != 1 || problems[0].Code != CodeCurveRangeInvalid {
+			t.Errorf("range %v: %+v", rangeDB, problems)
+		}
+	}
+
+	for _, rangeDB := range []float64{10, 20, 80, 32.5} {
+		s := DefaultSettings()
+		s.VolumeCurveRangeDB = rangeDB
+
+		if _, problems := s.Validate(); len(problems) != 0 {
+			t.Errorf("range %v: %+v", rangeDB, problems)
+		}
+	}
+}
+
+func TestSettingsJSONWithoutCurveFieldsMeansDefaults(t *testing.T) {
+	var s Settings
+
+	if err := json.Unmarshal([]byte(`{"com_port": "auto"}`), &s); err != nil {
+		t.Fatal(err)
+	}
+
+	if s.VolumeCurve != "linear" || s.VolumeCurveRangeDB != 20 {
+		t.Errorf("got %q %v", s.VolumeCurve, s.VolumeCurveRangeDB)
+	}
+
+	if err := json.Unmarshal([]byte(`{"volume_curve": "log", "volume_curve_range_db": 0, "slider_curves": {"1": "log"}}`), &s); err != nil {
+		t.Fatal(err)
+	}
+
+	if s.VolumeCurve != "log" || s.VolumeCurveRangeDB != 0 || s.SliderCurves["1"] != "log" {
+		t.Errorf("explicit values must stay: %q %v %v", s.VolumeCurve, s.VolumeCurveRangeDB, s.SliderCurves)
 	}
 }

@@ -188,6 +188,12 @@
       mapping[String(parseInt(key, 10))] = s.slider_mapping[key].slice();
     });
 
+    var curves = {};
+
+    Object.keys(s.slider_curves || {}).forEach(function (key) {
+      curves[String(parseInt(key, 10))] = s.slider_curves[key];
+    });
+
     var auto = String(s.com_port).toLowerCase() === 'auto';
 
     return {
@@ -200,7 +206,10 @@
       usbIds: (s.usb_ids || []).join('\n'),
       reconnect: String(s.reconnect_max_interval_seconds),
       timeout: String(s.connection_timeout_seconds),
-      pins: ((s.controller && s.controller.pins) || []).slice()
+      pins: ((s.controller && s.controller.pins) || []).slice(),
+      curve: s.volume_curve || 'linear',
+      curveRange: String(s.volume_curve_range_db === undefined ? 20 : s.volume_curve_range_db),
+      sliderCurves: curves
     };
   }
 
@@ -209,6 +218,14 @@
     var n = Number(trimmed);
 
     return trimmed !== '' && Number.isInteger(n) ? n : invalid;
+  }
+
+  // a number from a text field, or invalid if it is not one (an empty field is not 0)
+  function toNumber(text, invalid) {
+    var trimmed = String(text).trim();
+    var n = Number(trimmed);
+
+    return trimmed !== '' && isFinite(n) ? n : invalid;
   }
 
   function formToSettings(f) {
@@ -229,7 +246,10 @@
       usb_ids: f.usbIds.split(/[\n,;]+/).map(function (s) { return s.trim(); }).filter(Boolean),
       reconnect_max_interval_seconds: toInt(f.reconnect, 0),
       connection_timeout_seconds: toInt(f.timeout, -1),
-      controller: { pins: f.pins.slice() }
+      controller: { pins: f.pins.slice() },
+      volume_curve: f.curve,
+      volume_curve_range_db: toNumber(f.curveRange, 0),
+      slider_curves: Object.assign({}, f.sliderCurves)
     };
   }
 
@@ -294,6 +314,14 @@
       return { input: state.form && state.form.portMode === 'fixed' ? 'port-manual' : 'portmode-auto', text: 'err-com_port' };
     }
 
+    if (field === 'volume_curve') { return { input: 'curve', text: 'err-volume_curve' }; }
+    if (field === 'volume_curve_range_db') { return { input: 'curve-range', text: 'err-volume_curve_range_db' }; }
+
+    if (field.indexOf('slider_curves.') === 0) {
+      var curveIndex = field.slice('slider_curves.'.length);
+      return { input: 'curve-' + curveIndex, text: 'err-curve-' + curveIndex };
+    }
+
     if (field.indexOf('slider_mapping.') === 0) {
       var index = field.slice('slider_mapping.'.length);
       return { input: 'in-' + index, text: 'err-slider-' + index };
@@ -308,6 +336,8 @@
   }
 
   function applyFieldErrors() {
+    renderCurve();
+
     document.querySelectorAll('.field-error').forEach(function (n) { n.textContent = ''; });
     document.querySelectorAll('[aria-invalid]').forEach(function (n) { n.removeAttribute('aria-invalid'); });
 
@@ -505,7 +535,10 @@
     $('#timeout').value = f.timeout;
     $('#invert').checked = f.invert;
     $('#noise').value = f.noise;
+    $('#curve').value = f.curve;
+    $('#curve-range').value = f.curveRange;
 
+    renderCurve();
     renderPorts();
   }
 
@@ -521,6 +554,27 @@
     bindText('#usb-ids', 'usbIds', 'usb_ids');
     bindText('#reconnect', 'reconnect', 'reconnect_max_interval_seconds');
     bindText('#timeout', 'timeout', 'connection_timeout_seconds');
+
+    $('#curve').addEventListener('change', function () {
+      state.form.curve = this.value;
+
+      // a range that can't be right is hidden for the linear curve: go back to the saved one
+      var typed = toNumber(state.form.curveRange, NaN);
+
+      if (this.value !== 'log' && !(typed >= 10 && typed <= 80)) {
+        state.form.curveRange = state.baseline.curveRange;
+        $('#curve-range').value = state.form.curveRange;
+      }
+
+      onFormChanged('volume_curve');
+      renderCurve();
+    });
+
+    $('#curve-range').addEventListener('input', function () {
+      state.form.curveRange = this.value;
+      onFormChanged('volume_curve_range_db');
+      renderCurve();
+    });
 
     $('#port-manual').addEventListener('input', function () {
       state.form.port = this.value;
@@ -837,6 +891,73 @@
     updateLive();
   }
 
+  // ---------------------------------------------------------------- volume curve
+
+  // The gain deej applies for a slider position x between 0 and 1 (pkg/deej/volume_curve.go, ADR-0014). The page
+  // only needs it for the hint under the curve setting, so the numbers match what the client really does:
+  //   linear: gain = x
+  //   log:    gain = (10^((x - 1) * R / 20) - 10^(-R / 20)) / (1 - 10^(-R / 20)),  R = range in dB
+  // The two must stay the same. dB is 20 * log10(gain). Sounds half as loud per 10 dB less (rule of thumb).
+  function curveGain(curve, rangeDB, x) {
+    if (curve !== 'log') {
+      return x;
+    }
+
+    var floor = Math.pow(10, -rangeDB / 20);
+
+    return (Math.pow(10, (x - 1) * rangeDB / 20) - floor) / (1 - floor);
+  }
+
+  function dbText(gain) {
+    var db = Math.round(20 * Math.log(gain) / Math.LN10);
+
+    return (db < 0 ? '\u2212' : '') + Math.abs(db);
+  }
+
+  function renderCurve() {
+    var f = state.form;
+
+    if (!f) {
+      return;
+    }
+
+    var range = toNumber(f.curveRange, NaN);
+    var rangeValid = range >= 10 && range <= 80;
+    var isLog = f.curve === 'log';
+
+    // a range that can't be right stays visible even for the linear curve, so its error has a place
+    var rangeError = state.fieldErrors.some(function (fe) { return fe.field === 'volume_curve_range_db'; });
+    $('#curve-range-field').hidden = !isLog && !rangeError;
+
+    // the per-slider selects tell what "use default" means now
+    document.querySelectorAll('option[data-curve-default]').forEach(function (option) {
+      option.textContent = t('sliders.curve_default', { curve: curveName(f.curve) });
+    });
+
+    var box = $('#curve-preview');
+    var list = $('#curve-preview-list');
+
+    clear(list);
+
+    if ((f.curve !== 'linear' && !isLog) || (isLog && !rangeValid)) {
+      box.hidden = true;
+      return;
+    }
+
+    box.hidden = false;
+    setText('#curve-preview-title', t('behaviour.curve_preview_title'));
+
+    [0.25, 0.5, 0.75].forEach(function (x) {
+      var gain = curveGain(f.curve, range, x);
+      list.appendChild(h('li', {}, t('behaviour.curve_preview_item', { pos: Math.round(x * 100), db: dbText(gain) })));
+    });
+
+    var half = curveGain(f.curve, range, 0.5);
+    var loud = Math.round(Math.pow(2, 20 * Math.log(half) / Math.LN10 / 10) * 100);
+
+    setText('#curve-preview-note', t('behaviour.curve_preview_half', { db: dbText(half), loud: loud }));
+  }
+
   // ---------------------------------------------------------------- sliders section
 
   function displayName(name) {
@@ -904,6 +1025,10 @@
     }));
   }
 
+  function curveName(curve) {
+    return t(curve === 'log' ? 'sliders.curve_log' : 'sliders.curve_linear');
+  }
+
   function sliderCard(index) {
     var targets = state.form.mapping[index] || [];
 
@@ -963,6 +1088,24 @@
     var fill = h('i');
     miniBars[index] = fill;
 
+    var curveSelect = h('select', { id: 'curve-' + index, 'aria-label': t('sliders.curve_label', { n: index }) }, [
+      h('option', { value: '', 'data-curve-default': '1' }, t('sliders.curve_default', { curve: curveName(state.form.curve) })),
+      h('option', { value: 'linear' }, t('sliders.curve_linear')),
+      h('option', { value: 'log' }, t('sliders.curve_log'))
+    ]);
+
+    curveSelect.value = state.form.sliderCurves[index] || '';
+
+    curveSelect.addEventListener('change', function () {
+      if (this.value) {
+        state.form.sliderCurves[index] = this.value;
+      } else {
+        delete state.form.sliderCurves[index];
+      }
+
+      onFormChanged('slider_curves.' + index);
+    });
+
     return h('article', { class: 'slider', 'aria-labelledby': 'sl-h-' + index }, [
       h('div', { class: 'slider-head' }, [
         h('h3', { id: 'sl-h-' + index }, t('sliders.slider_n', { n: index })),
@@ -981,7 +1124,12 @@
         input,
         h('button', { type: 'button', class: 'btn', onclick: addTyped }, t('sliders.add_target'))
       ]),
-      h('p', { class: 'field-error', id: 'err-slider-' + index, role: 'alert' })
+      h('p', { class: 'field-error', id: 'err-slider-' + index, role: 'alert' }),
+      h('div', { class: 'curve-row' }, [
+        h('label', { for: 'curve-' + index }, t('sliders.curve')),
+        curveSelect,
+        h('span', { class: 'field-error', id: 'err-curve-' + index, role: 'alert' })
+      ])
     ]);
   }
 
