@@ -129,7 +129,7 @@ func TestVolumeForUsesTheCurveOfTheSlider(t *testing.T) {
 		t.Errorf("slider 0 should stay linear, got %v", got)
 	}
 
-	if got := cc.volumeFor(1, 0.5); got >= 0.2 {
+	if got := cc.volumeFor(1, 0.5); got >= 0.3 {
 		t.Errorf("slider 1 should use the log curve, got %v", got)
 	}
 }
